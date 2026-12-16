@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f8fafc;
+  --foreground: #0f172a;
 }
 
 @theme inline {
@@ -10,17 +10,211 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  /* The BAR N BOX receipt's own colours (.bnb-receipt): its ink, and a light wash of its paper. */
+  --color-ink: #1e1a15;
+  --color-stage: #f4efe6;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+@layer components {
+  .card {
+    @apply rounded-lg border border-slate-200 bg-white p-5 shadow-sm;
+  }
+  .label {
+    @apply mb-1 block text-sm font-medium text-slate-700;
+  }
+  .input {
+    @apply w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:bg-slate-100;
+  }
+  .btn,
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn {
+    @apply border-slate-300 bg-white text-slate-800 hover:bg-slate-50;
+  }
+  .btn-primary {
+    @apply border-ink bg-ink text-white hover:bg-ink/85;
+  }
+  .alert {
+    @apply rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800;
+  }
+  .notice {
+    @apply rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900;
+  }
+}
+
+/* ---- The BAR N BOX receipt (components/bnb-receipt.tsx) ----
+   Same measures as the server PDF (backend/src/receipts/receipt-pdf.ts), taken from the client's
+   reference receipt: 80 mm paper, 5.5 mm margins, 8.4 pt text, line height 1.6, paper #d8ccb4,
+   0.6 pt dividers dashed 2 pt on / 2 pt off. Mixcase has one weight: bold is drawn by stroking
+   the letters 1/28 em wide, exactly as the PDF does. */
+.bnb-receipt {
+  box-sizing: border-box;
+  width: 80mm;
+  padding: 5.5mm;
+  background: #d8ccb4;
+  color: #1e1a15;
+  font-family: Mixcase, 'BNB Noto Sans', 'BNB Noto Sans Tamil', 'BNB Noto Sans Malayalam', sans-serif;
+  font-size: 8.4pt;
+  font-weight: 400;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.bnb-receipt .b {
+  -webkit-text-stroke: calc(1em / 28) currentColor;
+}
+.bnb-receipt .gap {
+  margin-top: 1.1em;
+}
+.bnb-receipt .item + .item {
+  margin-top: 0.35em;
+}
+/* Dividers are stroked SVG lines, like the PDF's: CSS gradients reach print PDFs as shading
+   functions that some viewers draw wrongly (solid pink lines in pdf.js). */
+.bnb-receipt .rule,
+.bnb-receipt .solid {
+  display: block;
+  width: 100%;
+  height: 2.4em;
+  stroke: currentColor;
+  stroke-width: 0.6pt;
+}
+.bnb-receipt .rule {
+  stroke-dasharray: 2pt 2pt;
+}
+.bnb-receipt .solid {
+  height: 0.7em;
+}
+.bnb-receipt .c {
+  text-align: center;
+}
+.bnb-receipt .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+}
+.bnb-receipt .row > * {
+  min-width: 0;
+}
+.bnb-receipt .row > :last-child {
+  margin-left: auto;
+  text-align: right;
+}
+.bnb-receipt .row > .whole {
+  flex: none;
+  max-width: 50%;
+}
+.bnb-receipt .logo {
+  display: block;
+  max-width: 60%;
+  max-height: 18mm;
+  margin: 0 auto 0.6em;
+  object-fit: contain;
+}
+
+/* ---- Printing: only the receipt, at its real size, without the browser's page margin ---- */
+.print-root {
+  display: none;
+}
+@media print {
+  body > :not(.print-root) {
+    display: none !important;
+  }
+  .print-root {
+    display: block;
+  }
+  /* Paper is white: the beige is the PDF's and the screen's only. */
+  .print-root .bnb-receipt {
+    background: none;
+    print-color-adjust: economy;
+  }
+  .print-root .row,
+  .print-root .keep {
+    break-inside: avoid;
+  }
+  .print-thermal .bnb-receipt {
+    margin-left: var(--thermal-offset, 0mm);
+  }
+  /* A4: the same receipt 1.5x larger, centred, 15 mm from the top. */
+  .print-a4 {
+    padding-top: 15mm;
+  }
+  .print-a4 .bnb-receipt {
+    zoom: 1.5;
+    margin: 0 auto;
+  }
+}
+
+/* The preview only: the receipt as paper on the desk, with a torn bottom edge. It is shown larger
+   or smaller to suit the room the stage has (never wider than it); the PDF and the printout stay
+   80 mm wide. */
+.preview-stage {
+  container-type: inline-size;
+}
+@container (max-width: 18rem) {
+  .preview-stage .receipt-sheet { zoom: 0.85; }
+}
+@container (18rem < width <= 20rem) {
+  .preview-stage .receipt-sheet { zoom: 0.95; }
+}
+/* Larger only on tall screens: on a laptop the whole receipt fits under the toolbar at real size. */
+@media (min-height: 900px) {
+  @container (min-width: 28rem) {
+    .preview-stage .receipt-sheet { zoom: 1.1; }
+  }
+  @container (min-width: 32rem) {
+    .preview-stage .receipt-sheet { zoom: 1.2; }
+  }
+}
+.receipt-sheet {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.12)) drop-shadow(0 6px 14px rgb(0 0 0 / 0.1));
+}
+.receipt-sheet .bnb-receipt {
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 8px 100%;
+}
+
+@layer components {
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
+  }
+  .modal {
+    @apply m-auto w-[min(92vw,30rem)] rounded-lg bg-white p-5 text-slate-900 shadow-xl backdrop:bg-black/40;
+  }
+  /* Editor sections (receipt-maker.tsx): <details> that open and close. */
+  .panel {
+    @apply rounded-xl border border-slate-200 bg-white shadow-sm open:border-slate-300 open:shadow-md;
+  }
+  .panel > summary {
+    @apply flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3 select-none hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600;
+  }
+  .panel > summary::-webkit-details-marker {
+    display: none;
+  }
+  .panel-body {
+    @apply grid gap-4 border-t border-slate-100 px-4 pt-4 pb-5 sm:grid-cols-2;
+  }
+  /* A value the editor shows but staff cannot change. */
+  .locked {
+    @apply rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    interpolate-size: allow-keywords;
+  }
+  .panel::details-content {
+    height: 0;
+    overflow: clip;
+    transition: height 0.2s ease, content-visibility 0.2s allow-discrete;
+  }
+  .panel[open]::details-content {
+    height: auto;
+  }
 }

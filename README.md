@@ -1,36 +1,108 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# BAR N BOX receipt maker: web app (Next.js)
 
-## Getting Started
+One page for the front desk: **fill in the receipt → live preview → save (with confirmation) → download PDF → print → share on WhatsApp.** There is one receipt design, BAR N BOX's. Its business details, layout and fonts are fixed; only the receipt's own fields are editable.
 
-First, run the development server:
+All data comes from the NestJS API in `../backend`. This app has no database access, no server-side data fetching and no secrets.
+
+> **Phase 1 has no login.** The page opens straight into the receipt maker. Anyone who can open the app or reach the API can issue and void receipts. Run both on the front-desk PC only (`127.0.0.1`), never on a public address. See `../backend/docs/DEPLOYMENT.md` §1.
+
+## Setup
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local     # NEXT_PUBLIC_API_URL=http://127.0.0.1:4000/api/v1
+npm run dev                    # http://localhost:3000 (start the API first)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`NEXT_PUBLIC_API_URL` is compiled into the browser bundle **at build time**. Rebuild after changing it, and never put a credential in it. The API's `CORS_ORIGINS` must contain the exact address typed in the browser (`http://localhost:3000` and `http://127.0.0.1:3000` are different origins).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+For the front-desk PC: `npm run build`, then `npm run start -- -H 127.0.0.1` (reachable from that PC only).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Script | What it does |
+|---|---|
+| `npm run dev` | Development server |
+| `npm run build` | Production build |
+| `npm run start` | Serve the production build |
+| `npm run lint` | ESLint |
+| `npm test` | Checks the WhatsApp number rules and the receipt's printed formats (`lib/*.test.mjs`) |
+| `npx tsc --noEmit` | Type check (run `npx next typegen` first on a fresh checkout) |
 
-## Learn More
+## One page
 
-To learn more about Next.js, take a look at the following resources:
+`/` is the whole app: the receipt maker. There is no login, no template choice and no other page.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- The receipt history is the Google Sheet (`../backend/docs/GOOGLE-SHEETS.md`). The header shows whether it is up to date, with a Retry button only when receipts are waiting or failed.
+- **Recent receipts**, the last section of the editor, lists the latest 20 receipts (number, member, date and time, total, Void). Opening one shows its Google Sheet status as the server reports it, Download PDF, Print, WhatsApp and **Correct & reissue** (not offered once a receipt has been replaced). The list (`GET /receipts`) has no Sheet status, so a receipt's status is shown only once it is opened.
+- After a save, **Correct this receipt** opens `/?reissue=<id>` on the same page: the form is pre-filled, a reason is required, and saving voids the original and issues a corrected receipt.
+- Items and prices, voiding without a replacement, and reprinting older receipts are done through the API (`../backend/README.md`, *Items, voids and older receipts*) until the client asks for screens for them.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## The receipt maker (`app/(app)/receipt-maker.tsx`)
 
-## Deploy on Vercel
+**Left: the editor**, in collapsible sections (`<details>`: click or Enter/Space on a heading opens or closes it; values are kept while closed). Each closed heading shows a one-line summary. Member details and Receipt items start open.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Section | Editable |
+|---|---|
+| Member details | Member name (required), member ID, membership type |
+| Receipt items | Items from the catalogue, quantities (1–1000), remove. Names and prices come from the database. |
+| Discount | A flat amount in ₹; refused if more than the subtotal |
+| Payment | Method; for cash, the cash received (blank = exact). The change is shown, calculated by the server. |
+| Membership validity | Membership valid thru (date picker; prints as DD/MM/YYYY) |
+| Receipt information | Nothing: number, date and time are set by the server on save |
+| Business details | Nothing: name, address, phone, footer, website, GST |
+| Receipt design | Nothing: the one BAR N BOX template, paper, font |
+| Recent receipts | Nothing: the latest saved receipts (see above) |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Each item line has a remove (×) button. The client marked a circled X on their copy of the receipt; what it means is **not yet confirmed**, so nothing on the printed receipt has been changed because of it.
+
+If a required field is in a closed section, Save opens that section and moves to the field.
+
+**Desktop (1024 px and wider):** the editor takes about 55% of the width and the preview about 45%. The page itself scrolls; nothing scrolls inside the preview. The preview column stays in view as you scroll the editor, and the toolbar card stays pinned at its top.
+
+**Right: the toolbar and the live preview.** The toolbar has one row of buttons, **Reset · PDF · Print · WhatsApp**, with **Save receipt** on the right. It wraps to a second row on narrow screens. A second line holds the paper size (80 mm / A4), the 80 mm printer adjustment, and a reminder that PDF, Print and WhatsApp work once the receipt is saved. Below the toolbar, the receipt sits at its real 80 mm width on a light paper-coloured background. On tall screens (900 px or more) with room to spare, it is shown up to 1.2× larger. On narrow ones it is shown slightly smaller (0.85× or 0.95×), never wider than its column. This changes only the screen; the PDF and the printout stay 80 mm (or A4). `components/bnb-receipt.tsx` draws the receipt in HTML with the same lines, order, sizes and fonts as the server PDF (`../backend/src/receipts/receipt-pdf.ts`; change both together). Typed fields show at once. Totals come from the API's quote about 0.2 s after each change, and the preview dims until they arrive. The app never calculates money itself.
+
+**Phones and tablets (below 1024 px):** one column at a time. The bar at the bottom switches between **Edit** and **Preview & save**, and shows the total under the button's name. In the preview, the same button becomes **Save receipt** (with the same confirmation). Download PDF, Print and WhatsApp appear once the receipt is saved.
+
+**The receipt** follows the client's 80 mm BAR N BOX receipt: beige paper, `— BAR N BOX —`, `DATE: 05/12/2026` and `TIME: 07:56:02 AM`, dashed dividers between blocks, a solid line above TOTAL, and no thousands separators.
+
+- Item prices in whole rupees, as on the original (`₹20000`, `2 x PERSONAL TRAINING @ ₹10000`); paise only when there are some (`₹1499.50`).
+- Subtotal, discount, total, cash and change with paise, as on the original (`₹40350.00`, `-₹3000.00`).
+- The receipt number is **not printed**, as on the original. It stays in the database, the PDF file name and the Google Sheet. Printing it needs the client's approval.
+- A corrected receipt prints `Replaces <number of the voided receipt>`, and a voided one `*** VOID ***`. The original shows neither case.
+- A long item line wraps under itself instead of ending in "..." as on the original, so nothing is cut off.
+- Bold is drawn with a thin outline, because the fonts in use have no bold weight.
+
+**Buttons**
+
+- **Reset** asks first if anything has been entered. It never touches saved receipts. After saving it reads **New receipt**.
+- **Save receipt** first fetches the latest server quote. It then shows a confirmation with the member, items, totals, payment and validity, and warns that the receipt is permanent. Nothing is saved and no number is used until **Confirm and save**.
+  - If prices changed since the preview, or while confirming (the API answers 409), the dialog shows the old and the new total and asks again.
+  - One `Idempotency-Key` per receipt makes double clicks and retries save it once.
+- **Download PDF**, **Print** and **WhatsApp** work on the saved receipt, in the paper size chosen (80 mm by default, or A4).
+
+## Printing
+
+- Only the receipt prints, on white paper (the beige is for the screen and PDF), at its real size.
+- The page margin is zero, so the browser has no room for its own header and footer. A4 receipts are 1.5× larger and centred, 15 mm from the top.
+- **80 mm:** in the print dialog, choose the receipt printer and its 80 mm roll. If the printer cuts off the left edge, open *80 mm printer adjustment* and move the printout right by a few mm. The setting is saved in this browser.
+- **Not verified on a real printer yet.** How long the printout is depends on the driver's paper setting. The *80 mm PDF* is always cut to the content.
+
+## WhatsApp
+
+The dialog asks for the member's number, starting with `+91`. Numbers without `+` are treated as Indian; a leading 0 is dropped. Other countries need their code. The PDF is fetched as the dialog opens, so the share can start straight from the tap (iPhone requirement).
+
+- **Devices whose share sheet takes files** (phones, Windows): the share sheet opens with the PDF. Choose WhatsApp, then the chat.
+- **Others:** the PDF is downloaded and a WhatsApp chat with that number opens (`wa.me`). **Attach the PDF by hand**, because WhatsApp links cannot carry files.
+- The app never claims the PDF was sent; only WhatsApp shows that. No public receipt link is ever created.
+
+## Supabase removal
+
+This app was previously set up for Supabase. The following were removed; none of them contained data, schema or business logic:
+
+- `@supabase/ssr`
+- `@supabase/supabase-js`
+- the `supabase` CLI
+- `lib/supabase/`
+- `app/api/health/supabase/`
+- the `supabase/` CLI folder, which held the default `config.jsonc` only
+
+They remain in this repository's git history (commit `ca2b5f5`). No Supabase project or cloud data was touched.

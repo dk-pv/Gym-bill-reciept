@@ -1,0 +1,155 @@
+'use client';
+
+import { API_URL, api } from '@/lib/api/client';
+import type { Receipt } from '@/lib/api/types';
+import { itemLabel, itemMoney, receiptDate, receiptDay, receiptMoney as money, receiptTime } from '@/lib/format';
+import { Logo } from '@/lib/logo';
+import { useApi } from '@/lib/use-api';
+
+const PAYMENT = { CASH: 'CASH', UPI: 'UPI', CARD: 'CARD', BANK_TRANSFER: 'BANK TRANSFER' } as const;
+
+/** The receipt fonts, served by the API (the same files the PDF embeds). */
+function fontCss(mixcase: boolean) {
+  const face = (family: string, key: string, range = '') =>
+    `@font-face{font-family:'${family}';src:url('${API_URL}/fonts/${key}');font-display:block;${range && `unicode-range:${range}`}}`;
+  return [
+    mixcase && face('Mixcase', 'mixcase'),
+    face('BNB Noto Sans', 'noto-sans'),
+    // With the joiners (ZWNJ, ZWJ), which must come from the same font as the letters they join.
+    face('BNB Noto Sans Tamil', 'noto-sans-tamil', 'U+0B80-0BFF,U+200C-200D'),
+    face('BNB Noto Sans Malayalam', 'noto-sans-malayalam', 'U+0D00-0D7F,U+200C-200D'),
+  ]
+    .filter(Boolean)
+    .join('');
+}
+
+/** Whether the licensed Mixcase file is installed on the server (undefined while loading). */
+export function useMixcase() {
+  return useApi(() => api.fonts(), 'fonts').data?.mixcaseInstalled;
+}
+
+/**
+ * The one BAR N BOX receipt, in HTML: the live preview and the printout.
+ * Same lines, order, sizes and spacing as the server PDF, backend/src/receipts/receipt-pdf.ts:
+ * change both together. Paper colour, ink and measures are in globals.css (.bnb-receipt).
+ */
+export function BnbReceipt({ r }: { r: Receipt }) {
+  const mixcase = useMixcase();
+  const { issuer } = r;
+  const lines = (text: string | null) =>
+    (text ?? '')
+      .split('\n')
+      .filter((l) => l.trim())
+      .map((l, i) => (
+        <p key={i} className="c">
+          {l}
+        </p>
+      ));
+
+  return (
+    <>
+      {mixcase !== undefined && (
+        <style href={`bnb-receipt-fonts-${mixcase}`} precedence="default">
+          {fontCss(mixcase)}
+        </style>
+      )}
+      <article className="bnb-receipt">
+        {issuer.logoSha256 && <Logo sha256={issuer.logoSha256} className="logo" />}
+        <p className="c b" style={{ fontSize: '1.33em' }}>
+          — {issuer.businessName} —
+        </p>
+        {lines(issuer.address)}
+        {lines(issuer.phone)}
+        {r.gstApplied && (
+          <>
+            <p className="c">
+              {issuer.gstLegalName} | GSTIN {issuer.gstin}
+            </p>
+            <p className="c" style={{ fontSize: '1.2em' }}>
+              TAX INVOICE
+            </p>
+          </>
+        )}
+        {r.status === 'VOID' && (
+          <p className="c" style={{ fontSize: '1.2em' }}>
+            *** VOID *** {r.voidReason}
+          </p>
+        )}
+        <Rule />
+        {/* As on the reference receipt, the receipt number is not printed (see receipt-pdf.ts). */}
+        <Row left={`DATE: ${receiptDate(r.issuedAt)}`} right={`TIME: ${receiptTime(r.issuedAt)}`} />
+        <Rule />
+        <p>MEMBER: {breakable(r.memberName || '-')}</p>
+        <p>MEMBER ID: {breakable(r.memberCode ?? '-')}</p>
+        <p>MEMBERSHIP: {breakable(r.membershipType ?? '-')}</p>
+        <Rule />
+        {r.items.map((item) => (
+          <div key={item.id} className="item keep">
+            <Row left={itemLabel(item.name, item.quantity, item.unitPrice)} right={itemMoney(item.amount)} keep="right" />
+            {r.gstApplied && <p style={{ fontSize: '0.9em' }}>GST {item.gstRate}%</p>}
+          </div>
+        ))}
+        <Rule />
+        {/* Like the PDF: the totals and the payment rows each stay on one printed page. */}
+        <div className="keep">
+          <Row left="Subtotal" right={money(r.subtotal)} />
+          <Row left="Discount" right={`-${money(r.discount)}`} />
+          {r.gstApplied && (
+            <>
+              <Row left="Taxable value" right={money(r.taxableAmount)} />
+              <Row left="CGST" right={money(r.cgstAmount)} />
+              <Row left="SGST" right={money(r.sgstAmount)} />
+            </>
+          )}
+          <Rule solid />
+          <Row left="TOTAL" right={money(r.total)} bold />
+        </div>
+        <div className="gap keep">
+          <Row left="PAYMENT" right={PAYMENT[r.paymentMethod]} />
+          {r.paymentMethod === 'CASH' ? (
+            <>
+              <Row left="CASH" right={money(r.amountReceived)} />
+              <Row left="CHANGE" right={money(r.changeDue)} />
+            </>
+          ) : (
+            <Row left="AMOUNT PAID" right={money(r.amountReceived)} />
+          )}
+        </div>
+        <p className="c gap">MEMBERSHIP VALID THRU: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}</p>
+        <div className="gap">
+          {r.reissuedFrom && (
+            <p className="c" style={{ fontSize: '0.9em' }}>
+              Replaces {r.reissuedFrom.receiptNumber}
+            </p>
+          )}
+          {r.notes && <p style={{ fontSize: '0.9em' }}>Note: {r.notes}</p>}
+          {lines(issuer.receiptFooter)}
+        </div>
+      </article>
+    </>
+  );
+}
+
+/**
+ * Label left, value right. As in the PDF, the short side (the label, or an item's amount)
+ * stays whole, up to half the width, and the long side wraps: the two never overlap.
+ */
+function Row({ left, right, bold, keep = 'left' }: { left: string; right: string; bold?: boolean; keep?: 'left' | 'right' }) {
+  return (
+    <div className={`row${bold ? ' b' : ''}`}>
+      <span className={keep === 'left' ? 'whole' : undefined}>{breakable(left)}</span>
+      <span className={keep === 'right' ? 'whole' : undefined}>{breakable(right)}</span>
+    </div>
+  );
+}
+
+/** A long word (a member ID) may wrap after - / or _, where the PDF wraps it (receipt-pdf.ts BREAK_AFTER). */
+const breakable = (text: string) =>
+  text.split(/(?<=[-/_])/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
+
+/** A divider: dashed, or the solid line over TOTAL. Stroked like the PDF's (globals.css). */
+const Rule = ({ solid }: { solid?: boolean }) => (
+  <svg className={solid ? 'solid' : 'rule'} role="separator">
+    <line x1="0" y1="50%" x2="100%" y2="50%" />
+  </svg>
+);
