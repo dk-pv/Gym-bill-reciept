@@ -3,17 +3,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { api, errorMessage } from '@/lib/api/client';
-import type { PdfFormat, Receipt } from '@/lib/api/types';
+import type { Receipt } from '@/lib/api/types';
 import { receiptMoney } from '@/lib/format';
 import { whatsAppNumber } from '@/lib/whatsapp';
 import { BnbReceipt } from './bnb-receipt';
 import { Icon } from './icon';
 
-/** How far right to move 80 mm printouts, for printers that cannot print the paper's edge. */
-const OFFSET_KEY = 'bnb.thermalOffsetMm';
-const offsetMm = () => Number(localStorage.getItem(OFFSET_KEY)) || 0;
+/**
+ * How far right to move printouts, in mm, for a printer that cannot print the paper's left edge.
+ * Not shown in the app: set it on the counter computer if the real 80 mm printer needs it (README).
+ */
+const offsetMm = () => Number(localStorage.getItem('bnb.thermalOffsetMm')) || 0;
 
-const fileName = (r: Receipt, f: PdfFormat) => `${r.receiptNumber.replaceAll('/', '-')}${f === 'a4' ? '-A4' : ''}.pdf`;
+const fileName = (r: Receipt) => `${r.receiptNumber.replaceAll('/', '-')}.pdf`;
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -22,12 +24,11 @@ function download(blob: Blob, name: string) {
 }
 
 /**
- * Download PDF, Print and WhatsApp for a saved receipt, as a toolbar: `children` (the editor's
- * Reset and Save) lead the row. Until a receipt is saved the actions are disabled, and hidden on
- * phones, where they cannot be used yet.
+ * Download PDF, Print and WhatsApp for a saved receipt (always the 80 mm receipt), as a toolbar:
+ * `children` (the editor's Reset and Save) lead the row. Until a receipt is saved the actions are
+ * disabled, and hidden on phones, where they cannot be used yet.
  */
 export function ReceiptActions({ r, children }: { r: Receipt | null; children?: React.ReactNode }) {
-  const [paper, setPaper] = useState<PdfFormat>('thermal');
   const [printing, setPrinting] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -38,7 +39,7 @@ export function ReceiptActions({ r, children }: { r: Receipt | null; children?: 
     setBusy(true);
     setError(undefined);
     try {
-      download(await api.receiptPdf(r.id, paper), fileName(r, paper));
+      download(await api.receiptPdf(r.id), fileName(r));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -72,58 +73,20 @@ export function ReceiptActions({ r, children }: { r: Receipt | null; children?: 
           WhatsApp
         </button>
       </div>
-      <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 ${later}`}>
-        <span className="inline-flex items-center gap-2">
-          Paper
-          <span role="group" aria-label="Paper size" className="inline-flex rounded-md border border-slate-300 bg-white p-0.5">
-            {(['thermal', 'a4'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                aria-pressed={paper === f}
-                className={`rounded px-2 py-0.5 ${paper === f ? 'bg-ink text-white' : 'text-slate-700 hover:bg-slate-50'}`}
-                onClick={() => setPaper(f)}
-              >
-                {f === 'thermal' ? '80 mm' : 'A4'}
-              </button>
-            ))}
-          </span>
-        </span>
-        {paper === 'thermal' && (
-          <details>
-            <summary className="cursor-pointer">80 mm printer adjustment</summary>
-            <label className="mt-1 flex items-center gap-2">
-              Move the printout right by
-              <input
-                type="number"
-                step={0.5}
-                min={-4}
-                max={10}
-                className="input w-20 py-1"
-                ref={(el) => {
-                  if (el) el.value = String(offsetMm());
-                }}
-                onChange={(e) => localStorage.setItem(OFFSET_KEY, e.target.value)}
-              />
-              mm
-            </label>
-          </details>
-        )}
-        {!r && <span className="text-slate-500">Save first to download, print or share.</span>}
-      </div>
+      {!r && <p className="text-xs text-slate-500 max-lg:hidden">Save first to download, print or share.</p>}
       {error && <p className="alert" role="alert">{error}</p>}
 
       {printing &&
         r &&
         createPortal(
-          <div className={`print-root print-${paper}`} style={{ '--thermal-offset': `${offsetMm()}mm` } as React.CSSProperties}>
+          <div className="print-root" style={{ '--thermal-offset': `${offsetMm()}mm` } as React.CSSProperties}>
             {/* No page margin, so the browser has no room for its own header and footer. */}
-            <style>{paper === 'a4' ? '@page { size: A4; margin: 0 }' : '@page { margin: 0 }'}</style>
+            <style>{'@page { margin: 0 }'}</style>
             <BnbReceipt r={r} />
           </div>,
           document.body,
         )}
-      {sharing && r && <WhatsAppDialog r={r} paper={paper} onClose={() => setSharing(false)} />}
+      {sharing && r && <WhatsAppDialog r={r} onClose={() => setSharing(false)} />}
     </div>
   );
 }
@@ -133,7 +96,7 @@ export function ReceiptActions({ r, children }: { r: Receipt | null; children?: 
  * where it can carry files, otherwise by saving the PDF and opening the WhatsApp chat to attach it.
  * Nothing here can tell whether WhatsApp actually sent the file, so it never says so.
  */
-function WhatsAppDialog({ r, paper, onClose }: { r: Receipt; paper: PdfFormat; onClose: () => void }) {
+function WhatsAppDialog({ r, onClose }: { r: Receipt; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [phone, setPhone] = useState(r.memberPhone ?? '+91 ');
   // Fetched as the dialog opens: Safari only allows sharing straight from a tap, not after a download.
@@ -143,11 +106,11 @@ function WhatsAppDialog({ r, paper, onClose }: { r: Receipt; paper: PdfFormat; o
 
   useEffect(() => {
     dialog.current?.showModal();
-    api.receiptPdf(r.id, paper).then(
-      (pdf) => setFile(new File([pdf], fileName(r, paper), { type: 'application/pdf' })),
+    api.receiptPdf(r.id).then(
+      (pdf) => setFile(new File([pdf], fileName(r), { type: 'application/pdf' })),
       (e: unknown) => setError(errorMessage(e)),
     );
-  }, [r, paper]);
+  }, [r]);
 
   const nativeShare = !!file && !!navigator.canShare?.({ files: [file] });
   const text = `Hi ${r.memberName}, here is your ${r.issuer.businessName} receipt ${r.receiptNumber} for ${receiptMoney(r.total)}.`;

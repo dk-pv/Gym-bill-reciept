@@ -556,7 +556,7 @@ function Editor({
           <Panel icon="design" title="Receipt design" summary="The BAR N BOX receipt · 80 mm" badge="Fixed">
             <dl className="contents">
               <Locked label="Template">BAR N BOX receipt, the only template</Locked>
-              <Locked label="Paper">80 mm thermal; A4 copy on request</Locked>
+              <Locked label="Paper">80 mm thermal</Locked>
               <Locked label="Font">
                 {mixcase ? 'Mixcase' : mixcase === false ? 'Noto Sans, until the licensed Mixcase file is installed' : '…'}
               </Locked>
@@ -776,7 +776,8 @@ function RecentList({ refresh }: { refresh?: string }) {
   const { data, total } = list.data;
   if (!data.length) return <p className="text-sm text-slate-500 sm:col-span-2">No receipts saved yet.</p>;
   return (
-    <div className="space-y-2 sm:col-span-2">
+    // min-w-0: the rows' truncated member lines must not widen the panel's grid on phones.
+    <div className="min-w-0 space-y-2 sm:col-span-2">
       <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
         {data.map((r) => (
           <RecentRow key={r.id} r={r} />

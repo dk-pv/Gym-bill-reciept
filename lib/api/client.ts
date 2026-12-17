@@ -1,7 +1,6 @@
 import type {
   CatalogueItem,
   GymSettings,
-  PdfFormat,
   Quote,
   Receipt,
   ReceiptInput,
@@ -106,5 +105,6 @@ export const api = {
   listReceipts: (pageSize: number) =>
     request<{ data: ReceiptSummary[]; total: number }>(`/receipts${q({ pageSize })}`),
   getReceipt: (id: string) => request<Receipt>(`/receipts/${id}`),
-  receiptPdf: (id: string, format: PdfFormat) => request<Blob>(`/receipts/${id}/pdf${q({ format })}`),
+  /** The 80 mm receipt PDF, the only receipt format. */
+  receiptPdf: (id: string) => request<Blob>(`/receipts/${id}/pdf${q({ format: 'thermal' })}`),
 };

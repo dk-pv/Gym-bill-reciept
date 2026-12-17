@@ -32,7 +32,7 @@ For the front-desk PC: `npm run build`, then `npm run start -- -H 127.0.0.1` (re
 `/` is the whole app: the receipt maker. There is no login, no template choice and no other page.
 
 - The receipt history is the Google Sheet (`../backend/docs/GOOGLE-SHEETS.md`). The header shows whether it is up to date, with a Retry button only when receipts are waiting or failed.
-- **Recent receipts**, the last section of the editor, lists the latest 20 receipts (number, member, date and time, total, Void). Opening one shows its Google Sheet status as the server reports it, Download PDF, Print, WhatsApp and **Correct & reissue** (not offered once a receipt has been replaced). The list (`GET /receipts`) has no Sheet status, so a receipt's status is shown only once it is opened.
+- **Recent receipts**, the last section of the editor, lists the latest 20 receipts (number, member, date and time, total, Void, and a Google Sheet badge: Synced, Pending, Failed or Not configured, exactly as the server reports it). Opening one shows the Sheet status in words, Download PDF, Print, WhatsApp and **Correct & reissue** (not offered once a receipt has been replaced).
 - After a save, **Correct this receipt** opens `/?reissue=<id>` on the same page: the form is pre-filled, a reason is required, and saving voids the original and issues a corrected receipt.
 - Items and prices, voiding without a replacement, and reprinting older receipts are done through the API (`../backend/README.md`, *Items, voids and older receipts*) until the client asks for screens for them.
 
@@ -58,7 +58,7 @@ If a required field is in a closed section, Save opens that section and moves to
 
 **Desktop (1024 px and wider):** the editor takes about 55% of the width and the preview about 45%. The page itself scrolls; nothing scrolls inside the preview. The preview column stays in view as you scroll the editor, and the toolbar card stays pinned at its top.
 
-**Right: the toolbar and the live preview.** The toolbar has one row of buttons, **Reset · PDF · Print · WhatsApp**, with **Save receipt** on the right. It wraps to a second row on narrow screens. A second line holds the paper size (80 mm / A4), the 80 mm printer adjustment, and a reminder that PDF, Print and WhatsApp work once the receipt is saved. Below the toolbar, the receipt sits at its real 80 mm width on a light paper-coloured background. On tall screens (900 px or more) with room to spare, it is shown up to 1.2× larger. On narrow ones it is shown slightly smaller (0.85× or 0.95×), never wider than its column. This changes only the screen; the PDF and the printout stay 80 mm (or A4). `components/bnb-receipt.tsx` draws the receipt in HTML with the same lines, order, sizes and fonts as the server PDF (`../backend/src/receipts/receipt-pdf.ts`; change both together). Typed fields show at once. Totals come from the API's quote about 0.2 s after each change, and the preview dims until they arrive. The app never calculates money itself.
+**Right: the toolbar and the live preview.** The toolbar has one row of buttons, **Reset · PDF · Print · WhatsApp**, with **Save receipt** on the right. It wraps to a second row on narrow screens. Until a receipt is saved, a short line below reminds that PDF, Print and WhatsApp work once it is. There is no paper-size choice: every receipt is the 80 mm BAR N BOX receipt. Below the toolbar, the receipt sits at its real 80 mm width on a light paper-coloured background. On tall screens (900 px or more) with room to spare, it is shown up to 1.2× larger. On narrow ones it is shown slightly smaller (0.85× or 0.95×), never wider than its column. This changes only the screen; the PDF and the printout stay 80 mm. `components/bnb-receipt.tsx` draws the receipt in HTML with the same lines, order, sizes and fonts as the server PDF (`../backend/src/receipts/receipt-pdf.ts`; change both together). Typed fields show at once. Totals come from the API's quote about 0.2 s after each change, and the preview dims until they arrive. The app never calculates money itself.
 
 **Phones and tablets (below 1024 px):** one column at a time. The bar at the bottom switches between **Edit** and **Preview & save**, and shows the total under the button's name. In the preview, the same button becomes **Save receipt** (with the same confirmation). Download PDF, Print and WhatsApp appear once the receipt is saved.
 
@@ -77,13 +77,13 @@ If a required field is in a closed section, Save opens that section and moves to
 - **Save receipt** first fetches the latest server quote. It then shows a confirmation with the member, items, totals, payment and validity, and warns that the receipt is permanent. Nothing is saved and no number is used until **Confirm and save**.
   - If prices changed since the preview, or while confirming (the API answers 409), the dialog shows the old and the new total and asks again.
   - One `Idempotency-Key` per receipt makes double clicks and retries save it once.
-- **Download PDF**, **Print** and **WhatsApp** work on the saved receipt, in the paper size chosen (80 mm by default, or A4).
+- **Download PDF**, **Print** and **WhatsApp** work on the saved receipt, always the 80 mm receipt.
 
 ## Printing
 
 - Only the receipt prints, on white paper (the beige is for the screen and PDF), at its real size.
-- The page margin is zero, so the browser has no room for its own header and footer. A4 receipts are 1.5× larger and centred, 15 mm from the top.
-- **80 mm:** in the print dialog, choose the receipt printer and its 80 mm roll. If the printer cuts off the left edge, open *80 mm printer adjustment* and move the printout right by a few mm. The setting is saved in this browser.
+- The page margin is zero, so the browser has no room for its own header and footer.
+- **80 mm:** in the print dialog, choose the receipt printer and its 80 mm roll. If the printer cuts off the left edge, the printout can be moved right by a few mm. The app has no control for this; on the counter computer, open the browser's console (F12) on the receipt maker and run `localStorage.setItem('bnb.thermalOffsetMm', '2')` (mm; `-4` to `10`). The setting is kept in that browser.
 - **Not verified on a real printer yet.** How long the printout is depends on the driver's paper setting. The *80 mm PDF* is always cut to the content.
 
 ## WhatsApp

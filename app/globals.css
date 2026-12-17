@@ -138,16 +138,8 @@ body {
   .print-root .keep {
     break-inside: avoid;
   }
-  .print-thermal .bnb-receipt {
+  .print-root .bnb-receipt {
     margin-left: var(--thermal-offset, 0mm);
-  }
-  /* A4: the same receipt 1.5x larger, centred, 15 mm from the top. */
-  .print-a4 {
-    padding-top: 15mm;
-  }
-  .print-a4 .bnb-receipt {
-    zoom: 1.5;
-    margin: 0 auto;
   }
 }
 

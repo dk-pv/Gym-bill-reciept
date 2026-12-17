@@ -112,11 +112,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </span>
           </div>
-          {/* TEMPORARY: remove once the "TEST - " catalogue items are retired (backend README, "Items and prices"). */}
-          <p role="note" className="bg-amber-300 px-4 py-2 text-center text-sm font-medium text-amber-950">
-            <span aria-hidden="true">⚠ </span>
-            <strong>TEST MODE</strong> — Temporary catalogue prices. Do not use for actual customer billing.
-          </p>
         </header>
         <main className="mx-auto w-full max-w-[88rem] flex-1 p-4">{children}</main>
       </div>

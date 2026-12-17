@@ -3,7 +3,6 @@ export type Money = string;
 
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER';
 export type ReceiptStatus = 'ISSUED' | 'VOID';
-export type PdfFormat = 'a4' | 'thermal';
 
 export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'CASH', label: 'Cash' },
