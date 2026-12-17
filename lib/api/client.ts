@@ -1,5 +1,6 @@
 import type {
   CatalogueItem,
+  DraftPdfInput,
   GymSettings,
   Quote,
   Receipt,
@@ -23,7 +24,7 @@ export class ApiError extends Error {
 }
 
 export const errorMessage = (e: unknown) =>
-  e instanceof Error ? e.message : 'Something went wrong. Please try again.';
+  e instanceof Error ? e.message : 'Something went wrong. Try again.';
 
 type Options = { method?: string; json?: unknown; file?: Blob; headers?: Record<string, string> };
 
@@ -63,9 +64,8 @@ async function unreachable() {
     () => false,
   );
   return running
-    ? `The billing server is running but does not accept requests from this page's address (${location.origin}). ` +
-        `Open the receipt maker at the address set in the server's CORS_ORIGINS, normally http://localhost:3000.`
-    : `Cannot reach the billing server at ${API_URL}. Check that it is running, then try again.`;
+    ? `Request blocked for this address (${location.origin}).`
+    : 'Server unavailable. Please try again.';
 }
 
 const q = (params: object) => {
@@ -107,4 +107,7 @@ export const api = {
   getReceipt: (id: string) => request<Receipt>(`/receipts/${id}`),
   /** The 80 mm receipt PDF, the only receipt format. */
   receiptPdf: (id: string) => request<Blob>(`/receipts/${id}/pdf${q({ format: 'thermal' })}`),
+  /** Generates the 80 mm thermal PDF for an unsaved receipt without allocating an official number. */
+  draftPdf: (input: DraftPdfInput) =>
+    request<Blob>(`/receipts/preview-pdf${q({ format: 'thermal' })}`, { method: 'POST', json: input }),
 };

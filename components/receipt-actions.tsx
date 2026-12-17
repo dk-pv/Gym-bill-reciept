@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { api, errorMessage } from '@/lib/api/client';
-import type { Receipt } from '@/lib/api/types';
+import type { DraftPdfInput, Receipt } from '@/lib/api/types';
 import { receiptMoney } from '@/lib/format';
 import { whatsAppNumber } from '@/lib/whatsapp';
 import { BnbReceipt } from './bnb-receipt';
@@ -15,7 +15,10 @@ import { Icon } from './icon';
  */
 const offsetMm = () => Number(localStorage.getItem('bnb.thermalOffsetMm')) || 0;
 
-const fileName = (r: Receipt) => `${r.receiptNumber.replaceAll('/', '-')}.pdf`;
+const DRAFT_PDF_NAME = 'BAR-N-BOX-Draft-Receipt.pdf';
+
+const fileName = (r: Receipt, isDraft: boolean) =>
+  isDraft ? DRAFT_PDF_NAME : `${r.receiptNumber.replaceAll('/', '-')}.pdf`;
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -24,22 +27,43 @@ function download(blob: Blob, name: string) {
 }
 
 /**
- * Download PDF, Print and WhatsApp for a saved receipt (always the 80 mm receipt), as a toolbar:
- * `children` (the editor's Reset and Save) lead the row. Until a receipt is saved the actions are
- * disabled, and hidden on phones, where they cannot be used yet.
+ * Download PDF, Print and WhatsApp for a saved or unsaved receipt (always 80 mm thermal):
+ * `children` (the editor's Reset and Save) lead the row. Unsaved actions generate output
+ * directly from the current form values without consuming an official receipt number.
  */
-export function ReceiptActions({ r, children }: { r: Receipt | null; children?: React.ReactNode }) {
+export function ReceiptActions({
+  r,
+  draftInput,
+  canUseDraft = false,
+  draftHint,
+  children,
+}: {
+  r: Receipt | null;
+  draftInput?: DraftPdfInput;
+  canUseDraft?: boolean;
+  draftHint?: string;
+  children?: React.ReactNode;
+}) {
   const [printing, setPrinting] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
 
+  const isDraft = !!r && r.id === 'draft';
+  const isSaved = !!r && r.id !== 'draft';
+  const ready = isSaved || (isDraft && canUseDraft && !!draftInput);
+  const pdfName = r ? fileName(r, isDraft) : DRAFT_PDF_NAME;
+
   async function downloadPdf() {
-    if (!r) return;
+    if (!r || !ready) return;
     setBusy(true);
     setError(undefined);
+    setNotice(undefined);
     try {
-      download(await api.receiptPdf(r.id), fileName(r));
+      const pdf = isSaved ? await api.receiptPdf(r.id) : await api.draftPdf(draftInput!);
+      download(pdf, pdfName);
+      setNotice('PDF downloaded.');
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -48,36 +72,47 @@ export function ReceiptActions({ r, children }: { r: Receipt | null; children?: 
   }
 
   async function print() {
+    if (!r || !ready) return;
+    setNotice(undefined);
     flushSync(() => setPrinting(true)); // the printout must be in the page before the dialog opens
     await document.fonts.ready;
     window.addEventListener('afterprint', () => setPrinting(false), { once: true });
     window.print();
   }
 
-  const later = r ? '' : 'max-lg:hidden';
-  const hint = r ? undefined : 'Save the receipt first';
+  const hint = ready ? undefined : (draftHint ?? 'Add at least one item.');
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
         {children}
-        <button type="button" className={`btn ${later}`} aria-label="Download PDF" title={hint} disabled={!r || busy} onClick={downloadPdf}>
+        <button type="button" className="btn" aria-label="Download PDF" title={hint} disabled={!ready || busy} onClick={downloadPdf}>
           <Icon name="download" />
           PDF
         </button>
-        <button type="button" className={`btn ${later}`} title={hint} disabled={!r} onClick={print}>
+        <button type="button" className="btn" title={hint} disabled={!ready || busy} onClick={print}>
           <Icon name="print" />
           Print
         </button>
-        <button type="button" className={`btn ${later}`} title={hint} disabled={!r} onClick={() => setSharing(true)}>
+        <button
+          type="button"
+          className="btn"
+          title={hint}
+          disabled={!ready || busy}
+          onClick={() => {
+            setNotice(undefined);
+            setSharing(true);
+          }}
+        >
           <Icon name="chat" />
           WhatsApp
         </button>
       </div>
-      {!r && <p className="text-xs text-slate-500 max-lg:hidden">Save first to download, print or share.</p>}
+      {notice && <p className="text-xs text-slate-600" role="status">{notice}</p>}
       {error && <p className="alert" role="alert">{error}</p>}
 
       {printing &&
         r &&
+        ready &&
         createPortal(
           <div className="print-root" style={{ '--thermal-offset': `${offsetMm()}mm` } as React.CSSProperties}>
             {/* No page margin, so the browser has no room for its own header and footer. */}
@@ -86,7 +121,15 @@ export function ReceiptActions({ r, children }: { r: Receipt | null; children?: 
           </div>,
           document.body,
         )}
-      {sharing && r && <WhatsAppDialog r={r} onClose={() => setSharing(false)} />}
+      {sharing && r && ready && (
+        <WhatsAppDialog
+          r={r}
+          isDraft={isDraft}
+          pdfName={pdfName}
+          draftInput={isDraft ? draftInput : undefined}
+          onClose={() => setSharing(false)}
+        />
+      )}
     </div>
   );
 }
@@ -96,7 +139,19 @@ export function ReceiptActions({ r, children }: { r: Receipt | null; children?: 
  * where it can carry files, otherwise by saving the PDF and opening the WhatsApp chat to attach it.
  * Nothing here can tell whether WhatsApp actually sent the file, so it never says so.
  */
-function WhatsAppDialog({ r, onClose }: { r: Receipt; onClose: () => void }) {
+function WhatsAppDialog({
+  r,
+  isDraft,
+  pdfName,
+  draftInput,
+  onClose,
+}: {
+  r: Receipt;
+  isDraft: boolean;
+  pdfName: string;
+  draftInput?: DraftPdfInput;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [phone, setPhone] = useState(r.memberPhone ?? '+91 ');
   // Fetched as the dialog opens: Safari only allows sharing straight from a tap, not after a download.
@@ -104,16 +159,22 @@ function WhatsAppDialog({ r, onClose }: { r: Receipt; onClose: () => void }) {
   const [error, setError] = useState<string>();
   const [done, setDone] = useState<React.ReactNode>();
 
+  const draftPayload = draftInput ? JSON.stringify(draftInput) : '';
+
   useEffect(() => {
     dialog.current?.showModal();
-    api.receiptPdf(r.id).then(
-      (pdf) => setFile(new File([pdf], fileName(r), { type: 'application/pdf' })),
+    const request = isDraft ? api.draftPdf(JSON.parse(draftPayload) as DraftPdfInput) : api.receiptPdf(r.id);
+    request.then(
+      (pdf) => setFile(new File([pdf], pdfName, { type: 'application/pdf' })),
       (e: unknown) => setError(errorMessage(e)),
     );
-  }, [r]);
+  }, [r.id, isDraft, draftPayload, pdfName]);
 
   const nativeShare = !!file && !!navigator.canShare?.({ files: [file] });
-  const text = `Hi ${r.memberName}, here is your ${r.issuer.businessName} receipt ${r.receiptNumber} for ${receiptMoney(r.total)}.`;
+  const recipient = r.memberName && r.memberName !== '-' ? r.memberName : 'there';
+  const text = isDraft
+    ? `Hi ${recipient}, here is your ${r.issuer.businessName} receipt for ${receiptMoney(r.total)}.`
+    : `Hi ${recipient}, here is your ${r.issuer.businessName} receipt ${r.receiptNumber} for ${receiptMoney(r.total)}.`;
 
   function number() {
     const n = whatsAppNumber(phone);
@@ -128,8 +189,7 @@ function WhatsAppDialog({ r, onClose }: { r: Receipt; onClose: () => void }) {
     window.open(`https://wa.me/${digits}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
     setDone(
       <>
-        Saved <strong>{file.name}</strong> to Downloads and opened a WhatsApp chat with +{digits}. Attach the PDF in that
-        chat and press send: a WhatsApp link cannot attach files.
+        Downloaded <strong>{file.name}</strong>. Attach it in WhatsApp (+{digits}).
       </>,
     );
   }
@@ -140,17 +200,19 @@ function WhatsAppDialog({ r, onClose }: { r: Receipt; onClose: () => void }) {
     if (!nativeShare) return openChat();
     if (!number() || !file) return;
     navigator.share({ files: [file], text }).then(
-      () => setDone('The share sheet finished. Check in WhatsApp that the PDF reached the right chat.'),
-      (err: Error) => (err.name === 'AbortError' ? setDone('Sharing was cancelled. Nothing was shared.') : setError(errorMessage(err))),
+      () => setDone('Share sheet closed. Confirm delivery in WhatsApp.'),
+      (err: Error) => (err.name === 'AbortError' ? setDone('Sharing cancelled.') : setError(errorMessage(err))),
     );
   }
 
   return (
     <dialog ref={dialog} className="modal" onClose={onClose}>
       <form className="space-y-3" onSubmit={share}>
-        <h2 className="text-lg font-semibold">Share {r.receiptNumber} on WhatsApp</h2>
+        <h2 className="text-lg font-semibold">
+          {isDraft ? 'Share on WhatsApp' : `Share ${r.receiptNumber}`}
+        </h2>
         <div>
-          <label className="label" htmlFor="wa-phone">Member&apos;s WhatsApp number</label>
+          <label className="label" htmlFor="wa-phone">WhatsApp number</label>
           <input
             id="wa-phone"
             className="input"
@@ -162,19 +224,15 @@ function WhatsAppDialog({ r, onClose }: { r: Receipt; onClose: () => void }) {
               setError(undefined);
             }}
           />
-          <p className="mt-1 text-xs text-slate-500">Starts with +91. Change the country code for numbers outside India.</p>
+          <p className="mt-1 text-xs text-slate-500">Include country code (default +91).</p>
         </div>
-        {nativeShare && (
-          <p className="text-sm text-slate-600">
-            Your device&apos;s share sheet opens next: choose WhatsApp, then this member&apos;s chat.
-          </p>
-        )}
+        {nativeShare && <p className="text-sm text-slate-600">Select WhatsApp in the share sheet.</p>}
         {error && <p className="alert" role="alert">{error}</p>}
         {done && <p className="notice" role="status">{done}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           {nativeShare && (
             <button type="button" className="btn mr-auto" onClick={openChat}>
-              Download &amp; open chat instead
+              Download &amp; open chat
             </button>
           )}
           <button type="button" className="btn" onClick={() => dialog.current?.close()}>

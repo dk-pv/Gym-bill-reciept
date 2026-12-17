@@ -18,10 +18,10 @@ export function SheetsChip() {
   // A failed status request (database unreachable or not set up) is shown here, as a Sheets
   // warning only: the receipt maker reports its own problems.
   if (status.error) {
-    return <span className="chip bg-amber-100 text-amber-900" title={status.error}>Sheets: status unavailable</span>;
+    return <span className="chip bg-amber-100 text-amber-900" title={status.error}>Sheets unavailable</span>;
   }
   const s = status.data;
-  if (!s) return null;
+  if (!s || s.state === 'not_configured') return null;
 
   const retry = async () => {
     setBusy(true);
@@ -34,29 +34,24 @@ export function SheetsChip() {
       reload();
     }
   };
-  const last = s.lastSyncedAt ? ` Last copied ${new Date(s.lastSyncedAt).toLocaleString('en-IN')}.` : '';
+  const last = s.lastSyncedAt ? ` Last synced ${new Date(s.lastSyncedAt).toLocaleString('en-IN')}.` : '';
   const [tone, text, detail] = {
-    not_configured: [
-      'bg-slate-100 text-slate-600',
-      'Sheets: not set up',
-      s.problem ?? 'Google Sheets is not configured on the server. Receipts are saved and will be copied once it is.',
-    ],
     not_verified: [
       'bg-slate-100 text-slate-600',
-      'Sheets: not yet tested',
-      'Set up on the server, but no receipt has been copied yet, so the connection to Google is not confirmed.',
+      'Google Sheets ready',
+      'Waiting for first receipt.',
     ],
-    connected: ['bg-emerald-100 text-emerald-800', 'Sheets: up to date', `${s.synced} receipt(s) in the sheet.${last}`],
-    pending: ['bg-amber-100 text-amber-900', `Sheets: ${s.pending} waiting`, `Waiting to be copied, normally within a minute.${last}`],
+    connected: ['bg-emerald-100 text-emerald-800', 'Google Sheets connected', `${s.synced} synced.${last}`],
+    pending: ['bg-amber-100 text-amber-900', `Sheets: ${s.pending} pending`, `Syncing to Google Sheets.${last}`],
     google_unavailable: [
       'bg-amber-100 text-amber-900',
-      `Sheets: Google unavailable, ${s.pending} waiting`,
-      `Copying failed and is retried automatically. Last error: ${s.lastError}`,
+      `Sheets: retrying (${s.pending})`,
+      s.lastError ?? 'Google Sheets unavailable.',
     ],
     failed: [
       'bg-red-100 text-red-800',
       `Sheets: ${s.failed} failed`,
-      `${s.lastError ?? 'Copying failed.'} Fix the cause, then press Retry.`,
+      s.lastError ?? 'Sync failed.',
     ],
   }[s.state];
 
@@ -76,51 +71,74 @@ export function SheetsChip() {
 export function SheetBadge({ status }: { status: SheetStatus | null }) {
   const [tone, text, detail] = status
     ? {
-        SYNCED: ['bg-emerald-100 text-emerald-800', 'Synced', 'Copied to the Google Sheet.'],
-        PENDING: ['bg-amber-100 text-amber-900', 'Pending', 'Waiting to be copied to the Google Sheet.'],
-        FAILED: ['bg-red-100 text-red-800', 'Failed', 'Not copied to the Google Sheet. Open the receipt for the reason.'],
-        NOT_CONFIGURED: ['bg-slate-100 text-slate-600', 'Not configured', 'Google Sheets is not set up on the server, so this receipt has not been copied.'],
+        SYNCED: ['bg-emerald-100 text-emerald-800', 'Synced', 'Saved to Google Sheets.'],
+        PENDING: ['bg-amber-100 text-amber-900', 'Pending', 'Syncing to Google Sheets.'],
+        FAILED: ['bg-red-100 text-red-800', 'Failed', 'Google Sheets sync failed.'],
+        NOT_CONFIGURED: ['bg-slate-100 text-slate-600', 'Not connected', 'Google Sheets not connected.'],
       }[status]
-    : ['bg-slate-100 text-slate-600', 'Not queued', 'Saved before Google Sheets sync existed.'];
+    : ['bg-slate-100 text-slate-600', 'Not queued', 'Not queued for Google Sheets.'];
   return (
     <span className={`chip ${tone}`} title={detail}>
-      <span className="sr-only">Google </span>Sheet: {text}
+      <span className="sr-only">Google </span>Sheets: {text}
     </span>
   );
 }
 
-/** One receipt's copy in the Google Sheet. While it is queued, checks again every 3 s for 30 s. */
-export function SheetSyncLine({ id }: { id: string }) {
+/** One receipt's copy in the Google Sheet. While it is queued, checks again every 2 s for 30 s. */
+export function SheetSyncLine({
+  id,
+  onStatus,
+}: {
+  id: string;
+  onStatus?: (status: SheetStatus | null | undefined) => void;
+}) {
   const [check, setCheck] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const receipt = useApi(() => api.getReceipt(id), `${id}#${check}`);
   const sync = receipt.data?.sheetSync;
   const status = receipt.data?.sheetStatus;
+
   useEffect(() => {
-    if (status !== 'PENDING' || check >= 10) return;
-    const t = setTimeout(() => setCheck((c) => c + 1), 3_000);
+    if (receipt.data) onStatus?.(status);
+  }, [receipt.data, status, onStatus]);
+
+  useEffect(() => {
+    if (status !== 'PENDING' || check >= 15) return;
+    const t = setTimeout(() => setCheck((c) => c + 1), 2_000);
     return () => clearTimeout(t);
   }, [status, check]);
 
-  if (!receipt.data) return null;
-  if (!sync) return <p className="text-sm text-slate-600">Not queued for Google Sheets (saved before sync existed).</p>;
+  const retryNow = async () => {
+    setRetrying(true);
+    try {
+      await api.retrySheets();
+      setCheck((c) => c + 1);
+    } catch (e) {
+      window.alert(errorMessage(e));
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  if (!receipt.data) return <p className="text-sm text-slate-600">Checking Google Sheets…</p>;
+  if (!sync) return <p className="text-sm text-slate-600">Not queued for Google Sheets.</p>;
   if (status === 'NOT_CONFIGURED') {
-    return (
-      <p className="text-sm text-slate-600">
-        Not copied: Google Sheets is not set up on the server. The receipt itself is saved, and it is copied once Sheets is set up.
-      </p>
-    );
+    return <p className="text-sm text-slate-700">Google Sheets not connected.</p>;
   }
-  if (status === 'SYNCED') return <p className="text-sm text-emerald-800">Copied to the Google Sheet.</p>;
+  if (status === 'SYNCED') return <p className="text-sm text-emerald-800">Saved to Google Sheets.</p>;
   if (status === 'FAILED') {
     return (
-      <p className="text-sm text-red-800">
-        Not copied to the Google Sheet: {sync.lastError}. The receipt itself is saved. Fix the cause, then use Retry in the header.
-      </p>
+      <div className="space-y-1.5">
+        <p className="text-sm text-red-800">Google Sheets failed: {sync.lastError}</p>
+        <button type="button" className="btn text-xs" disabled={retrying} onClick={retryNow}>
+          {retrying ? 'Retrying…' : 'Retry sync'}
+        </button>
+      </div>
     );
   }
   return (
     <p className="text-sm text-amber-900">
-      Queued for the Google Sheet{sync.lastError ? ` (last attempt: ${sync.lastError})` : ''}. The receipt itself is saved.
+      Syncing to Google Sheets…{sync.lastError ? ` (${sync.lastError})` : ''}
     </p>
   );
 }

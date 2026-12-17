@@ -9,9 +9,9 @@ import { Icon, type IconName } from '@/components/icon';
 import { ReceiptActions } from '@/components/receipt-actions';
 import { SheetBadge, SheetSyncLine } from '@/components/sheets-status';
 import { ApiError, api, errorMessage } from '@/lib/api/client';
-import type { CatalogueItem, GymSettings, Issuer, PaymentMethod, Quote, Receipt, ReceiptInput, ReceiptSummary } from '@/lib/api/types';
+import type { CatalogueItem, DraftPdfInput, GymSettings, Issuer, PaymentMethod, Quote, Receipt, ReceiptInput, ReceiptSummary, SheetStatus } from '@/lib/api/types';
 import { PAYMENT_METHODS } from '@/lib/api/types';
-import { inr, receiptDate, receiptDay, receiptTime } from '@/lib/format';
+import { displayCatalogueName, inr, receiptDate, receiptDay, receiptTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 
@@ -95,12 +95,7 @@ export default function ReceiptMaker() {
   }
   if (!catalogue.data || !settings.data || original.loading) return <p className="text-sm text-slate-500">Loading…</p>;
   if (!catalogue.data.length) {
-    return (
-      <p className="notice">
-        No items and prices are set up yet. They are managed on the server, not on this page: see “Items and prices”
-        in the backend README.
-      </p>
-    );
+    return <p className="notice">No items available.</p>;
   }
   return (
     <Editor
@@ -145,6 +140,7 @@ function Editor({
   const initial = original ? fromReceipt(original) : EMPTY;
   const [form, setForm] = useState(initial);
   const [saved, setSaved] = useState<Receipt | null>(null);
+  const [sheetStatus, setSheetStatus] = useState<SheetStatus | null | undefined>();
   /** The server quote the user is asked to confirm, and why it differs from the preview, if it does. */
   const [confirm, setConfirm] = useState<{ quote: Quote; note?: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -178,15 +174,15 @@ function Editor({
 
   const discountError =
     form.discount && !MONEY.test(form.discount)
-      ? 'Enter rupees, e.g. 500 or 499.50.'
+      ? 'Enter a valid amount.'
       : quote.error?.startsWith('Discount')
-        ? 'The discount cannot be more than the subtotal.'
+        ? 'Discount exceeds subtotal.'
         : undefined;
   const receivedError =
     cash && form.amountReceived && !MONEY.test(form.amountReceived)
-      ? 'Enter rupees, e.g. 2000.'
+      ? 'Enter a valid amount.'
       : fresh && shown && Number(shown.amountReceived) < Number(shown.total)
-        ? `Less than the total (${inr(shown.total)}).`
+        ? `Less than total (${inr(shown.total)}).`
         : undefined;
   const itemsError = quote.error && !discountError ? quote.error : undefined;
   // Keeps the "Add item" list honest after a price change (the lines already use the quote).
@@ -237,7 +233,7 @@ function Editor({
 
   function reset() {
     const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-    if (!saved && dirty && !window.confirm('Clear this receipt? It has not been saved. Saved receipts are not affected.')) return;
+    if (!saved && dirty && !window.confirm('Clear unsaved receipt?')) return;
     onReset();
   }
 
@@ -249,17 +245,16 @@ function Editor({
   /** SAVE: get the latest server totals and ask for confirmation. Nothing is saved yet. */
   async function review(e: React.FormEvent) {
     e.preventDefault();
+    if (busy || saved) return;
     setBusy(true);
     setError(undefined);
     try {
       const q = await api.quote(quoteInput);
-      if (Number(q.amountReceived) < Number(q.total)) throw new Error('The cash received is less than the total.');
+      if (Number(q.amountReceived) < Number(q.total)) throw new Error('Cash received is less than total.');
       const changed = fresh && shown && shown.quoteHash !== q.quoteHash;
       setConfirm({
         quote: q,
-        note: changed
-          ? `Prices or business details changed after the preview was drawn. Total: was ${inr(shown.total)}, now ${inr(q.total)}.`
-          : undefined,
+        note: changed ? `Prices updated. New total: ${inr(q.total)}.` : undefined,
       });
       if (changed) quote.reload();
     } catch (err) {
@@ -271,7 +266,7 @@ function Editor({
 
   /** Confirmed: save exactly the confirmed totals, or show what changed and ask again. */
   async function save() {
-    if (!confirm) return;
+    if (!confirm || busy || saved) return;
     const input: ReceiptInput = {
       memberName: form.memberName.trim(),
       memberCode: optional(form.memberCode),
@@ -301,7 +296,7 @@ function Editor({
       if (changed) {
         setConfirm({
           quote: changed,
-          note: `Prices or business details changed while you were confirming. Total: was ${inr(confirm.quote.total)}, now ${inr(changed.total)}. Check the summary and confirm again.`,
+          note: `Totals changed. New total: ${inr(changed.total)}.`,
         });
         quote.reload();
       } else {
@@ -349,6 +344,25 @@ function Editor({
   const methodLabel = PAYMENT_METHODS.find((m) => m.value === form.paymentMethod)?.label ?? '';
   const current = fresh ? shown : null; // server totals for exactly what is on screen
   const canSave = !busy && !!form.lines.length && !discountError && !receivedError && !itemsError;
+  const canUseDraft = !busy && !!current && !discountError && !receivedError && !itemsError;
+  const draftInput: DraftPdfInput | undefined = canUseDraft
+    ? {
+        memberName: optional(form.memberName),
+        memberCode: optional(form.memberCode),
+        membershipType: optional(form.membershipType),
+        membershipEnd: optional(form.membershipEnd),
+        memberPhone: original?.memberPhone ?? undefined,
+        notes: original?.notes ?? undefined,
+        ...quoteInput,
+        paymentMethod: form.paymentMethod,
+        reissuedFromId: original?.id,
+      }
+    : undefined;
+  const draftHint = !form.lines.length
+    ? 'Add at least one item.'
+    : discountError || receivedError || itemsError
+      ? 'Fix form errors.'
+      : 'Calculating…';
   const saveLabel = busy && !confirm ? 'Checking…' : 'Save receipt';
   const show = (v: typeof view) => {
     setView(v);
@@ -361,11 +375,8 @@ function Editor({
         <form ref={formRef} id="receipt-form" onSubmit={review} className="space-y-3">
           {original && !saved && (
             <div className="notice space-y-2">
-              <p>
-                Correcting <strong>{original.receiptNumber}</strong>. Saving voids it
-                {original.status === 'VOID' ? ' (already void)' : ''} and issues a new receipt in its place.
-              </p>
-              <label className="label" htmlFor="reason">Reason for the correction *</label>
+              <p>Correcting <strong>{original.receiptNumber}</strong>. Saving replaces it.</p>
+              <label className="label" htmlFor="reason">Correction reason *</label>
               <input id="reason" className="input" required minLength={3} maxLength={300} value={form.reason} onChange={set('reason')} />
             </div>
           )}
@@ -374,13 +385,13 @@ function Editor({
             <Panel
               icon="member"
               title="Member details"
-              summary={[form.memberName.trim() || 'Member name needed', form.memberCode.trim(), form.membershipType.trim()]
+              summary={[form.memberName.trim() || 'Enter member details', form.memberCode.trim(), form.membershipType.trim()]
                 .filter(Boolean)
                 .join(' · ')}
               open
             >
               <Field label="Member name *" id="memberName">
-                <input id="memberName" className="input" required pattern=".*\S.*" title="Enter the member's name" maxLength={120} autoComplete="off" value={form.memberName} onChange={set('memberName')} />
+                <input id="memberName" className="input" required pattern=".*\S.*" title="Member name is required." maxLength={120} autoComplete="off" value={form.memberName} onChange={set('memberName')} />
               </Field>
               <Field label="Member ID" id="memberCode">
                 <input id="memberCode" className="input" maxLength={40} autoComplete="off" value={form.memberCode} onChange={set('memberCode')} />
@@ -395,22 +406,21 @@ function Editor({
               title="Receipt items"
               summary={
                 form.lines.length
-                  ? `${form.lines.length} ${form.lines.length === 1 ? 'item' : 'items'}${current ? ` · subtotal ${inr(current.subtotal)}` : ''}`
-                  : 'Add at least one item from the catalogue'
+                  ? `${form.lines.length} ${form.lines.length === 1 ? 'item' : 'items'}${current ? ` · ${inr(current.subtotal)}` : ''}`
+                  : 'Add items'
               }
-              open
             >
               <div className="space-y-3 sm:col-span-2">
                 <select className="input" value="" onChange={(e) => addItem(e.target.value)} aria-label="Add item">
-                  <option value="">+ Add item from the catalogue…</option>
+                  <option value="">+ Add item…</option>
                   {catalogue.map((i) => (
                     <option key={i.id} value={i.id}>
-                      {i.name} ({inr(i.price)})
+                      {displayCatalogueName(i.name)} ({inr(i.price)})
                     </option>
                   ))}
                 </select>
                 {form.lines.length === 0 ? (
-                  <p className="text-sm text-slate-500">No items yet. Add at least one.</p>
+                  <p className="text-sm text-slate-500">No items added.</p>
                 ) : (
                   <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
                     {form.lines.map((line, i) => {
@@ -422,7 +432,7 @@ function Editor({
                         <li key={line.catalogueItemId} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
                           <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                             <p className="text-sm font-medium break-words">
-                              {item?.name ?? <span className="text-red-700">No longer available</span>}
+                              {item?.name ?? <span className="text-red-700">Unavailable</span>}
                             </p>
                             {unitPrice && (
                               <p className="flex items-center gap-1 text-xs text-slate-500">
@@ -451,19 +461,15 @@ function Editor({
                   </ul>
                 )}
                 {itemsError && <p className="alert" role="alert">{itemsError}</p>}
-                <p className="flex items-center gap-1 text-xs text-slate-500">
-                  <Icon name="lock" className="size-3" />
-                  Names and prices come from the catalogue on the server. Only the quantity can be changed here.
-                </p>
               </div>
             </Panel>
 
             <Panel
               icon="discount"
               title="Discount"
-              summary={discountError ? 'Check the discount' : current && Number(current.discount) ? `${inr(current.discount)} off` : 'No discount'}
+              summary={discountError ? 'Invalid discount' : current && Number(current.discount) ? `${inr(current.discount)} off` : 'None'}
             >
-              <Field label="Discount (₹)" id="discount" error={discountError} hint="A flat amount off the subtotal; never more than the subtotal.">
+              <Field label="Discount (₹)" id="discount" error={discountError} hint="Optional flat discount.">
                 <input id="discount" className="input" inputMode="decimal" placeholder="0" value={form.discount} onChange={set('discount')} aria-invalid={!!discountError} />
               </Field>
             </Panel>
@@ -471,7 +477,7 @@ function Editor({
             <Panel
               icon="payment"
               title="Payment"
-              summary={receivedError ? 'Check the cash received' : cash && current ? `Cash · change ${inr(current.changeDue)}` : methodLabel}
+              summary={receivedError ? 'Check cash received' : cash && current ? `Cash · change ${inr(current.changeDue)}` : methodLabel}
             >
               <fieldset className="sm:col-span-2">
                 <legend className="label">Payment method</legend>
@@ -489,7 +495,7 @@ function Editor({
               </fieldset>
               {cash && (
                 <>
-                  <Field label="Cash received (₹)" id="amountReceived" error={receivedError} hint="Leave blank if the exact total was paid.">
+                  <Field label="Cash received (₹)" id="amountReceived" error={receivedError} hint="Leave blank for exact total.">
                     <input
                       id="amountReceived"
                       className="input"
@@ -500,7 +506,7 @@ function Editor({
                       aria-invalid={!!receivedError}
                     />
                   </Field>
-                  <Field label="Change (calculated)" id="change">
+                  <Field label="Change" id="change">
                     <output id="change" className="locked flex items-center gap-1 tabular-nums">
                       <Icon name="lock" className="size-3 text-slate-400" />
                       {current ? inr(current.changeDue) : '…'}
@@ -513,61 +519,51 @@ function Editor({
             <Panel
               icon="validity"
               title="Membership validity"
-              summary={form.membershipEnd ? `Valid thru ${receiptDay(form.membershipEnd)}` : 'No date set'}
+              summary={form.membershipEnd ? `Valid thru ${receiptDay(form.membershipEnd)}` : 'Not set'}
             >
               <Field
                 label="Membership valid thru"
                 id="membershipEnd"
-                hint={form.membershipEnd ? `Prints as ${receiptDay(form.membershipEnd)}.` : 'Optional. Prints as DD/MM/YYYY.'}
+                hint={form.membershipEnd ? `Prints as ${receiptDay(form.membershipEnd)}.` : 'Optional.'}
               >
                 <input id="membershipEnd" type="date" className="input" value={form.membershipEnd} onChange={set('membershipEnd')} />
               </Field>
             </Panel>
           </fieldset>
 
-          <Panel icon="receipt" title="Receipt information" summary={saved ? saved.receiptNumber : 'Set automatically when you save'} badge="Automatic">
+          <Panel icon="receipt" title="Receipt information" summary={saved ? saved.receiptNumber : 'Assigned on save'} badge="Auto">
             <dl className="contents">
               <Locked label="Receipt number">{saved?.receiptNumber ?? 'Assigned on save'}</Locked>
               <Locked label="Date and time">
                 {saved
                   ? `${receiptDate(saved.issuedAt)}, ${receiptTime(saved.issuedAt)}`
-                  : `Set on save (now ${receiptDate(now)}, ${receiptTime(now)})`}
+                  : `${receiptDate(now)}, ${receiptTime(now)}`}
               </Locked>
             </dl>
-            <p className="text-xs text-slate-500 sm:col-span-2">
-              The receipt number is kept in the system, the PDF file name and the Google Sheet. As on the original BAR N BOX
-              receipt, it is not printed.
-            </p>
           </Panel>
 
-          <Panel icon="business" title="Business details" summary={`${issuer.businessName} · set on the server`} badge="Locked">
+          <Panel icon="business" title="Business details" summary={issuer.businessName} badge="Locked">
             <dl className="contents">
               <Locked label="Business name">{issuer.businessName}</Locked>
               <Locked label="Phone">{issuer.phone ?? '-'}</Locked>
               <Locked label="Address" wide>{issuer.address}</Locked>
               <Locked label="Footer and website" wide>{issuer.receiptFooter ?? '-'}</Locked>
               <Locked label="GST" wide>
-                {gstEnabled ? `Applied. GSTIN ${issuer.gstin}` : 'Not applied (GST is switched off in the business settings)'}
+                {gstEnabled ? `GSTIN ${issuer.gstin}` : 'Off'}
               </Locked>
             </dl>
-            <p className="text-xs text-slate-500 sm:col-span-2">Only the administrator can change these, on the server.</p>
           </Panel>
 
-          <Panel icon="design" title="Receipt design" summary="The BAR N BOX receipt · 80 mm" badge="Fixed">
+          <Panel icon="design" title="Receipt design" summary="80 mm thermal" badge="Fixed">
             <dl className="contents">
-              <Locked label="Template">BAR N BOX receipt, the only template</Locked>
+              <Locked label="Template">BAR N BOX</Locked>
               <Locked label="Paper">80 mm thermal</Locked>
-              <Locked label="Font">
-                {mixcase ? 'Mixcase' : mixcase === false ? 'Noto Sans, until the licensed Mixcase file is installed' : '…'}
-              </Locked>
+              <Locked label="Font">{mixcase ? 'Mixcase' : mixcase === false ? 'Noto Sans' : '…'}</Locked>
               <Locked label="Colours">
                 <span className="mr-1.5 inline-block size-3 rounded-sm border border-slate-300 bg-[#d8ccb4] align-middle" />
                 Beige paper, dark ink
               </Locked>
             </dl>
-            <p className="text-xs text-slate-500 sm:col-span-2">
-              The layout, font, colours and dividers follow the client&apos;s original receipt and cannot be changed here.
-            </p>
           </Panel>
         </form>
 
@@ -577,7 +573,12 @@ function Editor({
       <aside ref={asideRef} className={`flex min-w-0 flex-col gap-4 lg:sticky ${view === 'edit' ? 'max-lg:hidden' : ''}`}>
         {/* The toolbar. On computers it stays at the top of the window while the page scrolls. */}
         <div className="card p-3 lg:sticky lg:top-4 lg:z-10">
-          <ReceiptActions r={saved}>
+          <ReceiptActions
+            r={saved ?? draft}
+            draftInput={saved ? undefined : draftInput}
+            canUseDraft={!saved && canUseDraft}
+            draftHint={draftHint}
+          >
             <button type="button" className="btn" disabled={busy} onClick={reset}>
               <Icon name="reset" />
               {saved ? 'New receipt' : original ? 'Cancel correction' : 'Reset'}
@@ -594,32 +595,49 @@ function Editor({
         </div>
 
         {saved && (
-          <div className="card space-y-1 border-emerald-300 bg-emerald-50 p-4" role="status">
-            <p className="font-semibold text-emerald-900">
-              Saved receipt {saved.receiptNumber} ({receiptDate(saved.issuedAt)}, {receiptTime(saved.issuedAt)}).
+          <div
+            className={`card space-y-1 p-4 ${
+              sheetStatus === 'SYNCED'
+                ? 'border-emerald-300 bg-emerald-50'
+                : sheetStatus === 'FAILED'
+                  ? 'border-red-300 bg-red-50'
+                  : 'border-amber-300 bg-amber-50'
+            }`}
+            role="status"
+          >
+            <p
+              className={`font-semibold ${
+                sheetStatus === 'SYNCED'
+                  ? 'text-emerald-900'
+                  : sheetStatus === 'FAILED'
+                    ? 'text-red-900'
+                    : 'text-amber-900'
+              }`}
+            >
+              {sheetStatus === 'SYNCED'
+                ? `Receipt saved (${saved.receiptNumber}).`
+                : sheetStatus === 'FAILED'
+                  ? `Google Sheets failed (${saved.receiptNumber}).`
+                  : `Receipt saved (${saved.receiptNumber}).`}
             </p>
-            <SheetSyncLine id={saved.id} />
+            <SheetSyncLine id={saved.id} onStatus={setSheetStatus} />
             <p className="text-sm">
-              Wrong details? <Link className="underline" href={`/?reissue=${saved.id}`}>Correct this receipt</Link> (it is
-              voided and a corrected receipt is issued in its place).
+              <Link className="underline" href={`/?reissue=${saved.id}`}>Correct &amp; reissue</Link>
             </p>
           </div>
         )}
 
         {/* The receipt on a light wash of its own paper colour, sized to the room (globals.css .preview-stage). */}
         <section aria-label="Receipt preview" className="preview-stage rounded-2xl border border-stone-200 bg-stage px-3 py-4 sm:px-6 sm:py-6">
-          <p className="mb-4 flex items-center justify-center gap-2 text-center text-xs text-slate-600">
-            <span className={`size-2 shrink-0 rounded-full ${saved ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden="true" />
-            {saved ? `Saved receipt ${saved.receiptNumber}` : 'Live preview: not saved. The receipt number, date and time are set on save.'}
-          </p>
+          {saved && (
+            <p className="mb-4 flex items-center justify-center gap-2 text-center text-xs text-slate-600">
+              <span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+              {saved.receiptNumber}
+            </p>
+          )}
           <div className={`receipt-sheet mx-auto w-fit transition-opacity ${!saved && !fresh && form.lines.length ? 'opacity-60' : ''}`}>
             <BnbReceipt r={saved ?? draft} />
           </div>
-          {mixcase === false && (
-            <p className="mt-4 text-center text-xs text-slate-500">
-              The Mixcase font is not installed yet, so the receipt uses Noto Sans in its place (preview, PDF and print).
-            </p>
-          )}
         </section>
       </aside>
 
@@ -660,7 +678,7 @@ function Editor({
       <dialog ref={dialog} className="modal" onClose={() => setConfirm(null)} onCancel={(e) => busy && e.preventDefault()}>
         {q && (
           <div className="space-y-3 text-sm">
-            <h2 className="text-lg font-semibold">{original ? 'Save the corrected receipt?' : 'Save this receipt?'}</h2>
+            <h2 className="text-lg font-semibold">{original ? 'Save corrected receipt?' : 'Save receipt?'}</h2>
             {confirm.note && <p className="notice">{confirm.note}</p>}
             <dl className="space-y-0.5">
               <Pair k="Member" v={[form.memberName.trim(), form.memberCode.trim()].filter(Boolean).join(' · ')} />
@@ -685,11 +703,11 @@ function Editor({
               )}
             </dl>
             <p className="alert">
-              Saving is permanent. The receipt gets the next receipt number and the current date and time, and cannot be
-              edited or deleted afterwards, only voided or corrected with a new receipt.
-              {original && ` ${original.receiptNumber} will be voided and replaced by it.`}
+              {original
+                ? `This voids ${original.receiptNumber} and saves a new receipt.`
+                : 'This assigns a receipt number and saves to Google Sheets.'}
             </p>
-            {short && <p className="alert">The cash received is less than this total. Cancel and correct the cash received.</p>}
+            {short && <p className="alert">Cash received is less than total.</p>}
             {error && <p className="alert" role="alert">{error}</p>}
             <div className="flex justify-end gap-2">
               <button type="button" className="btn" disabled={busy} onClick={() => setConfirm(null)}>
@@ -725,8 +743,17 @@ function Panel({
   onToggle?: (open: boolean) => void;
   children: React.ReactNode;
 }) {
+  const [isOpen, setIsOpen] = useState(!!open);
   return (
-    <details className="panel group" open={open} onToggle={(e) => onToggle?.(e.currentTarget.open)}>
+    <details
+      className="panel group"
+      open={isOpen}
+      onToggle={(e) => {
+        const next = e.currentTarget.open;
+        setIsOpen(next);
+        onToggle?.(next);
+      }}
+    >
       <summary>
         <span className="grid size-9 place-items-center rounded-lg bg-slate-100 text-slate-600 group-open:bg-ink group-open:text-white">
           <Icon name={icon} />
@@ -756,7 +783,7 @@ function Panel({
 function RecentReceipts({ refresh }: { refresh?: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <Panel icon="history" title="Recent receipts" summary="The latest 20 · the full history is in the Google Sheet" onToggle={setOpen}>
+    <Panel icon="history" title="Recent receipts" summary="Latest 20" onToggle={setOpen}>
       {open && <RecentList refresh={refresh} />}
     </Panel>
   );
@@ -774,7 +801,7 @@ function RecentList({ refresh }: { refresh?: string }) {
   }
   if (!list.data) return <p className="text-sm text-slate-500 sm:col-span-2">Loading…</p>;
   const { data, total } = list.data;
-  if (!data.length) return <p className="text-sm text-slate-500 sm:col-span-2">No receipts saved yet.</p>;
+  if (!data.length) return <p className="text-sm text-slate-500 sm:col-span-2">No receipts yet.</p>;
   return (
     // min-w-0: the rows' truncated member lines must not widen the panel's grid on phones.
     <div className="min-w-0 space-y-2 sm:col-span-2">
@@ -783,10 +810,9 @@ function RecentList({ refresh }: { refresh?: string }) {
           <RecentRow key={r.id} r={r} />
         ))}
       </ul>
-      <p className="text-xs text-slate-500">
-        {total > data.length ? `The latest ${data.length} of ${total}. ` : ''}Open a receipt for its PDF,
-        printing, WhatsApp and correction.
-      </p>
+      {total > data.length && (
+        <p className="text-xs text-slate-500">Showing latest {data.length} of {total}.</p>
+      )}
     </div>
   );
 }
@@ -832,7 +858,6 @@ function RecentDetail({ id }: { id: string }) {
         ) : (
           <>
             <Link className="underline" href={`/?reissue=${r.id}`}>Correct &amp; reissue</Link>
-            {r.status === 'VOID' ? ' (already void: issues a replacement)' : ' (voids it and issues a corrected receipt)'}
           </>
         )}
       </p>

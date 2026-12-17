@@ -13,32 +13,28 @@ const DELAYS = [5, 10, 20, 40, 60];
 // Fixed texts only: never the server's error details (they are for the operator's log).
 const TEXT: Record<Problem, { chip: string; tone: string; title: string; body: string }> = {
   server: {
-    chip: 'Server not reachable',
+    chip: 'Server offline',
     tone: 'bg-red-100 text-red-800',
-    title: 'Billing server not reachable',
-    body: 'Cannot reach the billing server. Check that it is running.',
+    title: 'Server unavailable',
+    body: 'Server unavailable. Please try again.',
   },
   database: {
     chip: 'Database offline',
     tone: 'bg-red-100 text-red-800',
-    title: 'Receipt database unavailable',
-    body:
-      'The billing server is running but cannot connect to the receipt database. Receipts cannot be made or saved ' +
-      'until the connection is back. If this continues, ask the administrator to check the server’s database settings.',
+    title: 'Database unavailable',
+    body: 'Database unavailable. Please try again.',
   },
   migrations: {
-    chip: 'Database not set up',
+    chip: 'Setup required',
     tone: 'bg-amber-100 text-amber-900',
-    title: 'Receipt database not set up',
-    body:
-      'The billing server is connected to the database, but the receipt tables have not been created yet ' +
-      '(database migrations are not applied). Receipts cannot be saved until the administrator sets up the database.',
+    title: 'Database setup required',
+    body: 'Database tables are missing. Run migrations first.',
   },
   error: {
     chip: 'Server error',
     tone: 'bg-red-100 text-red-800',
-    title: 'Billing server error',
-    body: 'The billing server reported an unexpected problem.',
+    title: 'Server error',
+    body: 'Server error. Please try again.',
   },
 };
 
@@ -127,16 +123,11 @@ export function WhenReady({ children }: { children: React.ReactNode }) {
   const text = problem && TEXT[problem.state];
   return (
     <div className="card max-w-xl space-y-3 p-4" role="status" aria-live="polite">
-      <h1 className="font-semibold">{text?.title ?? 'Connecting to the billing server…'}</h1>
+      <h1 className="font-semibold">{text?.title ?? 'Connecting…'}</h1>
       {text && <p className="text-sm">{problem.detail ?? text.body}</p>}
-      {problem && (
-        <p className="text-xs text-slate-500">
-          Nothing can be saved meanwhile. Checking again automatically in {problem.retryIn} s; the receipt maker opens
-          by itself when the server is ready.
-        </p>
-      )}
+      {problem && <p className="text-xs text-slate-500">Retrying in {problem.retryIn} s.</p>}
       <button type="button" className="btn" disabled={health.state === 'checking'} onClick={retry}>
-        {health.state === 'checking' ? 'Checking…' : 'Retry now'}
+        {health.state === 'checking' ? 'Checking…' : 'Retry'}
       </button>
     </div>
   );

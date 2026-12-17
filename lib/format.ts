@@ -17,6 +17,14 @@ export const receiptTime = (iso: string) => IST_CLOCK.format(new Date(iso)).toUp
 export const receiptDay = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/');
 /** Item prices as on the reference receipt: "₹20000", "₹350"; paise only when there are some ("₹1499.50"). */
 export const itemMoney = (amount: string) => (Number.isInteger(Number(amount)) ? `₹${Number(amount)}` : receiptMoney(amount));
+/** A long-running temporary item prefix checked by backend/src/receipts/receipts.service.ts. */
+export const TEMPORARY_ITEM_PREFIX = 'TEST - ';
+/** True when a catalogue item uses temporary test pricing (blocked from real saving on the server). */
+export const isTemporaryCatalogueItem = (name: string) => name.startsWith(TEMPORARY_ITEM_PREFIX);
+/** User-facing catalogue dropdown label with the internal "TEST - " prefix stripped. */
+export const displayCatalogueName = (name: string) =>
+  isTemporaryCatalogueItem(name) ? name.slice(TEMPORARY_ITEM_PREFIX.length) : name;
+
 /** An item as on the reference receipt: "2 x PERSONAL TRAINING @ ₹10000", or the name alone. */
 export const itemLabel = (name: string, quantity: number, unitPrice: string) =>
   quantity > 1 ? `${quantity} x ${name.toUpperCase()} @ ${itemMoney(unitPrice)}` : name.toUpperCase();

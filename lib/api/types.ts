@@ -60,6 +60,12 @@ export interface ReceiptInput {
   quoteHash: string;
 }
 
+/** Unsaved receipt payload sent to generate a thermal PDF without saving or allocating a number. */
+export type DraftPdfInput = Omit<ReceiptInput, 'memberName' | 'quoteHash'> & {
+  memberName?: string;
+  reissuedFromId?: string;
+};
+
 interface Totals {
   subtotal: Money;
   discount: Money;
