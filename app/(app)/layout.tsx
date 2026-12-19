@@ -5,5 +5,6 @@ import { AppShell } from '@/components/app-shell';
  * are ready; the Google Sheet is the receipt history. For the front-desk PC only.
  */
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  
   return <AppShell>{children}</AppShell>;
 }
