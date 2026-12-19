@@ -47,7 +47,7 @@ export default function SavedReceiptsPage() {
 
   if (!admin) {
     return (
-      <div className="card mx-auto max-w-md space-y-3 text-center">
+      <div className="card mx-auto max-w-md space-y-3 py-8 text-center">
         <h1 className="text-lg font-semibold">Saved Receipts</h1>
         <p className="text-sm text-slate-600">Admin login required.</p>
         <button type="button" className="btn-primary" onClick={openLogin}>
@@ -58,6 +58,7 @@ export default function SavedReceiptsPage() {
     );
   }
 
+  const hasFilters = !!(q || from || to || status || sheetStatus);
   const clearFilters = () => {
     setQ('');
     setFrom('');
@@ -69,9 +70,9 @@ export default function SavedReceiptsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Saved Receipts</h1>
-        <Link href="/" className="btn text-sm">
+        <Link href="/" className="btn">
           New receipt
         </Link>
       </div>
@@ -80,7 +81,7 @@ export default function SavedReceiptsPage() {
         <div className="sm:col-span-2">
           <label className="label" htmlFor="sr-search">Search</label>
           <div className="relative">
-            <Icon name="search" className="pointer-events-none absolute top-2.5 left-3 text-slate-400" />
+            <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
             <input
               id="sr-search"
               className="input pl-9"
@@ -152,9 +153,9 @@ export default function SavedReceiptsPage() {
             <option value="FAILED">Failed</option>
           </select>
         </div>
-        {(q || from || to || status || sheetStatus) && (
-          <div className="sm:col-span-2 lg:col-span-6">
-            <button type="button" className="btn text-xs" onClick={clearFilters}>
+        {hasFilters && (
+          <div className="flex justify-end sm:col-span-2 lg:col-span-6">
+            <button type="button" className="btn px-2.5 py-1.5 text-xs" onClick={clearFilters}>
               Clear filters
             </button>
           </div>
@@ -171,7 +172,14 @@ export default function SavedReceiptsPage() {
       ) : !list.data ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : list.data.data.length === 0 ? (
-        <div className="card text-sm text-slate-500">No matching receipts found.</div>
+        <div className="card space-y-2 py-8 text-center text-sm text-slate-500">
+          <p>{hasFilters ? 'No matching receipts found.' : 'No receipts yet.'}</p>
+          {hasFilters && (
+            <button type="button" className="btn px-3 py-1.5 text-xs" onClick={clearFilters}>
+              Clear filters
+            </button>
+          )}
+        </div>
       ) : (
         <div className="space-y-3">
           <div className="card overflow-hidden p-0">

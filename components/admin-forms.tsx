@@ -521,10 +521,11 @@ export function CatalogueManager({
       </div>
 
       <div className="relative">
-        <Icon name="search" className="pointer-events-none absolute top-2.5 left-3 text-slate-400" />
+        <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
         <input
           className="input pl-9"
           placeholder="Search catalogue…"
+          aria-label="Search catalogue"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -535,7 +536,9 @@ export function CatalogueManager({
       ) : !items.data ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : items.data.length === 0 ? (
-        <p className="text-sm text-slate-500">No items found.</p>
+        <p className="rounded-lg border border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
+          {search.trim() ? 'No matching items found.' : 'No catalogue items yet.'}
+        </p>
       ) : (
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {items.data.map((item) => (
@@ -552,12 +555,12 @@ export function CatalogueManager({
                 </p>
                 <p className="text-xs text-slate-500">{inr(item.price)}</p>
               </div>
-              <button type="button" className="btn px-2.5 py-1 text-xs" disabled={busy} onClick={() => startEdit(item)}>
+              <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => startEdit(item)}>
                 Edit
               </button>
               <button
                 type="button"
-                className="btn px-2.5 py-1 text-xs"
+                className="btn px-2.5 py-1.5 text-xs"
                 disabled={busy}
                 onClick={() => toggleActive(item)}
               >

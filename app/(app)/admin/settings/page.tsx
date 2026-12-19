@@ -98,7 +98,7 @@ export default function AdminSettingsPage() {
 
   if (!admin) {
     return (
-      <div className="card mx-auto max-w-md space-y-3 text-center">
+      <div className="card mx-auto max-w-md space-y-3 py-8 text-center">
         <h1 className="text-lg font-semibold">Admin Settings</h1>
         <p className="text-sm text-slate-600">Admin login required.</p>
         <button type="button" className="btn-primary" onClick={openLogin}>
@@ -168,7 +168,17 @@ export default function AdminSettingsPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <div className="space-y-0.5 text-slate-600">
                 <p>
-                  Status: <strong className="text-slate-900">{sheets.data.state}</strong>
+                  Status:{' '}
+                  <strong className="text-slate-900">
+                    {{
+                      not_configured: 'Not connected',
+                      not_verified: 'Ready',
+                      connected: 'Connected',
+                      pending: 'Syncing',
+                      google_unavailable: 'Unavailable',
+                      failed: 'Failed',
+                    }[sheets.data.state]}
+                  </strong>
                 </p>
                 <p>
                   Synced: {sheets.data.synced} · Pending: {sheets.data.pending} · Failed: {sheets.data.failed}

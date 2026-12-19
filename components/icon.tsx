@@ -31,15 +31,19 @@ const PATHS = {
 export type IconName = keyof typeof PATHS;
 
 export function Icon({ name, className = 'size-4' }: { name: IconName; className?: string }) {
+  // Always keep a bounded size class even when callers pass positioning/color classes alone.
+  const sized = /\b(?:size-|w-|h-)/.test(className) ? className : `size-4 ${className}`;
   return (
     <svg
       viewBox="0 0 24 24"
+      width={16}
+      height={16}
       fill="none"
       stroke="currentColor"
       strokeWidth={1.8}
       strokeLinecap="round"
       strokeLinejoin="round"
-      className={`shrink-0 ${className}`}
+      className={`shrink-0 ${sized}`}
       aria-hidden="true"
     >
       <path d={PATHS[name]} />
