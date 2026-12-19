@@ -25,6 +25,20 @@ export const isTemporaryCatalogueItem = (name: string) => name.startsWith(TEMPOR
 export const displayCatalogueName = (name: string) =>
   isTemporaryCatalogueItem(name) ? name.slice(TEMPORARY_ITEM_PREFIX.length) : name;
 
+export const CARD_LAST_FOUR = /^\d{4}$/;
+export const UPI_ID = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,32}$/;
+
+export function cardLastFourProblem(value: string): string | undefined {
+  if (!value) return 'Enter last 4 digits.';
+  return CARD_LAST_FOUR.test(value) ? undefined : 'Enter exactly 4 numeric digits.';
+}
+
+export function upiIdProblem(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return 'Enter UPI ID.';
+  return UPI_ID.test(trimmed) ? undefined : 'Enter a valid UPI ID (e.g. name@okaxis).';
+}
+
 /** An item as on the reference receipt: "2 x PERSONAL TRAINING @ ₹10000", or the name alone. */
 export const itemLabel = (name: string, quantity: number, unitPrice: string) =>
   quantity > 1 ? `${quantity} x ${name.toUpperCase()} @ ${itemMoney(unitPrice)}` : name.toUpperCase();

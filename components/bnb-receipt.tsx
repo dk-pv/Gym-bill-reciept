@@ -7,6 +7,13 @@ import { Logo } from '@/lib/logo';
 import { useApi } from '@/lib/use-api';
 
 const PAYMENT = { CASH: 'CASH', UPI: 'UPI', CARD: 'CARD', BANK_TRANSFER: 'BANK TRANSFER' } as const;
+const CARD_LABELS = {
+  VISA: 'VISA',
+  MASTERCARD: 'MASTERCARD',
+  RUPAY: 'RUPAY',
+  AMEX: 'AMERICAN EXPRESS',
+  OTHER: 'OTHER',
+} as const;
 
 /** The receipt fonts, served by the API (the same files the PDF embeds). */
 function fontCss(mixcase: boolean) {
@@ -54,12 +61,25 @@ export function BnbReceipt({ r }: { r: Receipt }) {
         </style>
       )}
       <article className="bnb-receipt">
-        {issuer.logoSha256 && <Logo sha256={issuer.logoSha256} className="logo" />}
+        {issuer.showLogo !== false && (issuer.logoUrl || issuer.logoSha256) && (
+          <Logo sha256={issuer.logoSha256} src={issuer.logoUrl} className="logo" />
+        )}
+        {issuer.headerImageUrl && <Logo src={issuer.headerImageUrl} className="logo" />}
         <p className="c b" style={{ fontSize: '1.33em' }}>
-          — {issuer.businessName} —
+          — {issuer.receiptHeading?.trim() || issuer.businessName} —
         </p>
+        {issuer.receiptHeading?.trim() && issuer.receiptHeading.trim() !== issuer.businessName && (
+          <p className="c">{issuer.businessName}</p>
+        )}
         {lines(issuer.address)}
+        {(issuer.city || issuer.state || issuer.pinCode) && (
+          <p className="c">
+            {[[issuer.city, issuer.state].filter(Boolean).join(', '), issuer.pinCode].filter(Boolean).join(' - ')}
+          </p>
+        )}
         {lines(issuer.phone)}
+        {issuer.email && <p className="c">{issuer.email}</p>}
+        {lines(issuer.headerText ?? null)}
         {r.gstApplied && (
           <>
             <p className="c">
@@ -104,18 +124,34 @@ export function BnbReceipt({ r }: { r: Receipt }) {
           <Rule solid />
           <Row left="TOTAL" right={money(r.total)} bold />
         </div>
-        <div className="gap keep">
-          <Row left="PAYMENT" right={PAYMENT[r.paymentMethod]} />
-          {r.paymentMethod === 'CASH' ? (
-            <>
-              <Row left="CASH" right={money(r.amountReceived)} />
-              <Row left="CHANGE" right={money(r.changeDue)} />
-            </>
-          ) : (
-            <Row left="AMOUNT PAID" right={money(r.amountReceived)} />
-          )}
-        </div>
-        <p className="c gap">MEMBERSHIP VALID THRU: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}</p>
+        {r.showPaymentDetails !== false && (
+          <div className="gap keep">
+            <Row left="PAYMENT" right={PAYMENT[r.paymentMethod]} />
+            {r.paymentMethod === 'CASH' ? (
+              <>
+                <Row left="CASH" right={money(r.amountReceived)} />
+                <Row left="CHANGE" right={money(r.changeDue)} />
+              </>
+            ) : r.paymentMethod === 'CARD' ? (
+              <>
+                {r.cardType && <Row left="CARD TYPE" right={CARD_LABELS[r.cardType]} />}
+                {r.cardLastFour && <Row left="CARD" right={`**** ${r.cardLastFour}`} />}
+                {!r.cardType && !r.cardLastFour && <Row left="AMOUNT PAID" right={money(r.amountReceived)} />}
+              </>
+            ) : r.paymentMethod === 'UPI' ? (
+              r.upiId ? (
+                <Row left="UPI ID" right={r.upiId} />
+              ) : (
+                <Row left="AMOUNT PAID" right={money(r.amountReceived)} />
+              )
+            ) : (
+              <Row left="AMOUNT PAID" right={money(r.amountReceived)} />
+            )}
+          </div>
+        )}
+        <p className="c gap">
+          {issuer.validityLabel?.trim() || 'MEMBERSHIP VALID THRU'}: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}
+        </p>
         <div className="gap">
           {r.reissuedFrom && (
             <p className="c" style={{ fontSize: '0.9em' }}>
@@ -123,7 +159,9 @@ export function BnbReceipt({ r }: { r: Receipt }) {
             </p>
           )}
           {r.notes && <p style={{ fontSize: '0.9em' }}>Note: {r.notes}</p>}
+          {lines(issuer.thankYouMessage ?? null)}
           {lines(issuer.receiptFooter)}
+          {issuer.receiptAssetUrl && <Logo src={issuer.receiptAssetUrl} className="logo gap" />}
         </div>
       </article>
     </>

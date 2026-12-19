@@ -1,12 +1,20 @@
 import type {
+  AdminReceiptsPage,
+  AdminUser,
+  AssetKind,
   CatalogueItem,
+  CatalogueItemInput,
   DraftPdfInput,
   GymSettings,
+  GymSettingsInput,
   Quote,
   Receipt,
   ReceiptInput,
+  ReceiptStatus,
   ReceiptSummary,
+  SheetSyncStatus,
   SheetsStatus,
+  UploadedAsset,
 } from './types';
 
 /** The NestJS API. The browser talks only to it — never to the database. */
@@ -26,23 +34,58 @@ export class ApiError extends Error {
 export const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : 'Something went wrong. Try again.';
 
-type Options = { method?: string; json?: unknown; file?: Blob; headers?: Record<string, string> };
+type Options = {
+  method?: string;
+  json?: unknown;
+  file?: Blob;
+  headers?: Record<string, string>;
+  retryAuth?: boolean;
+};
 
-/** Phase 1 has no login: requests carry no cookies or tokens. */
-async function request<T>(path: string, { method = 'GET', json, file, headers }: Options = {}): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}${path}`, {
+let refreshPromise: Promise<boolean> | null = null;
+
+async function tryRefreshSession(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = fetch(`${API_URL}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'x-csrf-protection': '1' },
+    })
+      .then((r) => r.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
+/** Sends HttpOnly session cookies alongside CSRF protection on state-changing routes. */
+async function request<T>(
+  path: string,
+  { method = 'GET', json, file, headers, retryAuth = true }: Options = {},
+): Promise<T> {
+  const send = () =>
+    fetch(`${API_URL}${path}`, {
       method,
+      credentials: 'include',
       headers: {
         // Required by the API on every change, so other websites cannot post to it.
         ...(method !== 'GET' && { 'x-csrf-protection': '1' }),
         ...(json !== undefined && { 'content-type': 'application/json' }),
-        ...(file && { 'content-type': file.type }),
+        ...(file && { 'content-type': file.type || 'application/octet-stream' }),
         ...headers,
       },
       body: file ?? (json === undefined ? undefined : JSON.stringify(json)),
     });
+
+  let res: Response;
+  try {
+    res = await send();
+    if (res.status === 401 && retryAuth && !path.startsWith('/auth/')) {
+      const refreshed = await tryRefreshSession();
+      if (refreshed) res = await send();
+    }
   } catch {
     throw new ApiError(0, await unreachable());
   }
@@ -73,19 +116,49 @@ const q = (params: object) => {
   return entries.length ? `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)]))}` : '';
 };
 
+/** Resolves an asset path (/assets/..., /logos/...) or external CDN URL. */
+export const assetUrl = (pathOrUrl: string) =>
+  /^https?:\/\//i.test(pathOrUrl) ? pathOrUrl : `${API_URL}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+
 /** Where the browser loads a logo from; the hash comes from settings or a receipt's issuer. */
 export const logoUrl = (sha256: string) => `${API_URL}/logos/${sha256}`;
 
 export const api = {
   /** 200 when the database is reachable and set up; a 503's body says which (`database`, `schema`). */
   health: () => request<{ status: 'ok' }>('/health'),
-  /** The locked BAR N BOX header and footer, for the live preview. */
+  login: (identifier: string, password: string) =>
+    request<AdminUser>('/auth/login', { method: 'POST', json: { identifier, password }, retryAuth: false }),
+  logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST', retryAuth: false }),
+  me: async (): Promise<AdminUser | null> => {
+    try {
+      return await request<AdminUser>('/auth/me', { retryAuth: false });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        if (await tryRefreshSession()) {
+          return request<AdminUser>('/auth/me', { retryAuth: false }).catch(() => null);
+        }
+        return null;
+      }
+      throw e;
+    }
+  },
+  /** The BAR N BOX header, business details, and receipt design settings. */
   getSettings: () => request<GymSettings>('/settings'),
+  updateSettings: (input: GymSettingsInput) => request<GymSettings>('/settings', { method: 'PUT', json: input }),
+  uploadAsset: (kind: AssetKind, file: Blob) =>
+    request<UploadedAsset>(`/admin/assets${q({ kind })}`, { method: 'POST', file }),
+  removeAsset: (kind: AssetKind) => request<{ ok: boolean }>(`/admin/assets/${kind}`, { method: 'DELETE' }),
   fonts: () => request<{ mixcaseInstalled: boolean }>('/fonts'),
   sheetsStatus: () => request<SheetsStatus>('/sheets/status'),
   retrySheets: () => request<{ requeued: number }>('/sheets/retry', { method: 'POST' }),
 
   listCatalogue: () => request<CatalogueItem[]>('/catalogue'),
+  listAdminCatalogue: (query?: string) =>
+    request<CatalogueItem[]>(`/catalogue${q({ includeInactive: true, q: query })}`),
+  createCatalogueItem: (input: CatalogueItemInput) =>
+    request<CatalogueItem>('/catalogue', { method: 'POST', json: input }),
+  updateCatalogueItem: (id: string, input: Partial<CatalogueItemInput>) =>
+    request<CatalogueItem>(`/catalogue/${id}`, { method: 'PATCH', json: input }),
 
   quote: (input: Pick<ReceiptInput, 'items' | 'discount' | 'amountReceived'>) =>
     request<Quote>('/receipts/quote', { method: 'POST', json: input }),
@@ -104,6 +177,17 @@ export const api = {
   /** The latest receipts, newest first. */
   listReceipts: (pageSize: number) =>
     request<{ data: ReceiptSummary[]; total: number }>(`/receipts${q({ pageSize })}`),
+  listAdminReceipts: (params: {
+    page?: number;
+    pageSize?: number;
+    q?: string;
+    from?: string;
+    to?: string;
+    status?: ReceiptStatus;
+    sheetStatus?: SheetSyncStatus;
+  }) => request<AdminReceiptsPage>(`/admin/receipts${q(params)}`),
+  voidReceipt: (id: string, reason: string) =>
+    request<Receipt>(`/receipts/${id}/void`, { method: 'POST', json: { reason } }),
   getReceipt: (id: string) => request<Receipt>(`/receipts/${id}`),
   /** The 80 mm receipt PDF, the only receipt format. */
   receiptPdf: (id: string) => request<Blob>(`/receipts/${id}/pdf${q({ format: 'thermal' })}`),

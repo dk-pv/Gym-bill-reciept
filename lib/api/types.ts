@@ -2,21 +2,59 @@
 export type Money = string;
 
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER';
+export type ActivePaymentMethod = 'CASH' | 'CARD' | 'UPI';
+export type CardType = 'VISA' | 'MASTERCARD' | 'RUPAY' | 'AMEX' | 'OTHER';
 export type ReceiptStatus = 'ISSUED' | 'VOID';
 
-export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
+export const PAYMENT_METHODS: { value: ActivePaymentMethod; label: string }[] = [
   { value: 'CASH', label: 'Cash' },
-  { value: 'UPI', label: 'UPI' },
   { value: 'CARD', label: 'Card' },
-  { value: 'BANK_TRANSFER', label: 'Bank transfer' },
+  { value: 'UPI', label: 'UPI' },
 ];
+
+export const CARD_TYPES: { value: CardType; label: string }[] = [
+  { value: 'VISA', label: 'Visa' },
+  { value: 'MASTERCARD', label: 'Mastercard' },
+  { value: 'RUPAY', label: 'RuPay' },
+  { value: 'AMEX', label: 'American Express' },
+  { value: 'OTHER', label: 'Other' },
+];
+
+export type AdminRole = 'ADMIN';
+export type AssetKind = 'LOGO' | 'HEADER_IMAGE' | 'RECEIPT_ASSET';
+
+export interface AdminUser {
+  id: string;
+  username: string;
+  email: string | null;
+  role: AdminRole;
+}
+
+export interface UploadedAsset {
+  id: string;
+  kind: AssetKind;
+  contentType: string;
+  sizeBytes: number;
+  storageProvider: string;
+  publicUrl: string | null;
+  url: string;
+}
 
 export interface GymSettingsInput {
   businessName: string;
   address: string;
+  city?: string;
+  state?: string;
+  pinCode?: string;
   phone?: string;
+  email?: string;
+  headerText?: string;
+  receiptHeading?: string;
   receiptPrefix: string;
   receiptFooter?: string;
+  validityLabel?: string;
+  thankYouMessage?: string;
+  showLogo?: boolean;
   gstEnabled: boolean;
   gstin?: string;
   gstLegalName?: string;
@@ -27,7 +65,27 @@ export type GymSettings = {
   [K in keyof GymSettingsInput]-?: undefined extends GymSettingsInput[K]
     ? NonNullable<GymSettingsInput[K]> | null
     : GymSettingsInput[K];
-} & { logoSha256: string | null; updatedAt: string };
+} & {
+  showLogo: boolean;
+  logoSha256: string | null;
+  logoAssetId: string | null;
+  logoUrl: string | null;
+  headerImageAssetId: string | null;
+  headerImageUrl: string | null;
+  receiptAssetId: string | null;
+  receiptAssetUrl: string | null;
+  storageMode: 's3' | 'postgres';
+  updatedAt: string;
+};
+
+export interface CatalogueItemInput {
+  name: string;
+  description?: string;
+  price: Money;
+  gstRate?: Money;
+  sacCode?: string;
+  active?: boolean;
+}
 
 export interface CatalogueItem {
   id: string;
@@ -53,7 +111,11 @@ export interface ReceiptInput {
   membershipEnd?: string;
   items: ReceiptLineInput[];
   discount?: Money;
-  paymentMethod: PaymentMethod;
+  paymentMethod: ActivePaymentMethod;
+  cardType?: CardType;
+  cardLastFour?: string;
+  upiId?: string;
+  showPaymentDetails?: boolean;
   amountReceived?: Money;
   notes?: string;
   /** The `quoteHash` of the quote the user confirmed. */
@@ -110,8 +172,23 @@ export interface ReceiptItem extends LineValues {
 export interface Issuer {
   businessName: string;
   address: string;
+  city?: string | null;
+  state?: string | null;
+  pinCode?: string | null;
   phone: string | null;
+  email?: string | null;
+  headerText?: string | null;
+  receiptHeading?: string | null;
+  validityLabel?: string | null;
+  thankYouMessage?: string | null;
+  showLogo?: boolean;
   logoSha256: string | null;
+  logoAssetId?: string | null;
+  logoUrl?: string | null;
+  headerImageAssetId?: string | null;
+  headerImageUrl?: string | null;
+  receiptAssetId?: string | null;
+  receiptAssetUrl?: string | null;
   gstin: string | null;
   gstLegalName: string | null;
   receiptFooter: string | null;
@@ -130,6 +207,10 @@ export interface Receipt extends Totals {
   membershipStart: string | null;
   membershipEnd: string | null;
   paymentMethod: PaymentMethod;
+  cardType: CardType | null;
+  cardLastFour: string | null;
+  upiId: string | null;
+  showPaymentDetails: boolean;
   amountReceived: Money;
   changeDue: Money;
   gstApplied: boolean;
@@ -147,11 +228,26 @@ export interface Receipt extends Totals {
   sheetStatus?: SheetStatus | null;
 }
 
-/** A row of the receipt history (GET /receipts). Items come with the receipt itself. */
+/** A row of the receipt history (GET /receipts or GET /admin/receipts). */
 export type ReceiptSummary = Pick<
   Receipt,
   'id' | 'receiptNumber' | 'status' | 'issuedAt' | 'memberName' | 'memberCode' | 'memberPhone' | 'total' | 'paymentMethod'
-> & { sheetStatus: SheetStatus | null };
+> & {
+  membershipType?: string | null;
+  subtotal?: Money;
+  discount?: Money;
+  reissuedFrom?: { id: string; receiptNumber: string } | null;
+  reissuedAs?: { id: string; receiptNumber: string } | null;
+  sheetStatus: SheetStatus | null;
+};
+
+export interface AdminReceiptsPage {
+  data: ReceiptSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
 
 export type SheetSyncStatus = 'PENDING' | 'SYNCED' | 'FAILED';
 export type SheetStatus = SheetSyncStatus | 'NOT_CONFIGURED';

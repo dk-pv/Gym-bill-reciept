@@ -1,0 +1,572 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { api, assetUrl, errorMessage } from '@/lib/api/client';
+import type { AssetKind, CatalogueItem, GymSettings, GymSettingsInput } from '@/lib/api/types';
+import { displayCatalogueName, inr, isTemporaryCatalogueItem } from '@/lib/format';
+import { useApi } from '@/lib/use-api';
+import { Icon } from './icon';
+
+const ALLOWED_FILE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MAX_UPLOAD_BYTES = 500 * 1024;
+const opt = (s: string) => s.trim() || undefined;
+
+function settingsToInput(s: GymSettings): GymSettingsInput {
+  return {
+    businessName: s.businessName,
+    address: s.address,
+    city: s.city ?? '',
+    state: s.state ?? '',
+    pinCode: s.pinCode ?? '',
+    phone: s.phone ?? '',
+    email: s.email ?? '',
+    headerText: s.headerText ?? '',
+    receiptHeading: s.receiptHeading ?? '',
+    receiptPrefix: s.receiptPrefix,
+    receiptFooter: s.receiptFooter ?? '',
+    validityLabel: s.validityLabel || 'MEMBERSHIP VALID THRU',
+    thankYouMessage: s.thankYouMessage ?? '',
+    showLogo: s.showLogo,
+    gstEnabled: s.gstEnabled,
+    gstin: s.gstin ?? '',
+    gstLegalName: s.gstLegalName ?? '',
+    pricesIncludeGst: s.pricesIncludeGst,
+  };
+}
+
+function buildSettingsPayload(f: GymSettingsInput): GymSettingsInput {
+  return {
+    businessName: f.businessName.trim(),
+    address: f.address.trim(),
+    city: opt(f.city ?? ''),
+    state: opt(f.state ?? ''),
+    pinCode: opt(f.pinCode ?? ''),
+    phone: opt(f.phone ?? ''),
+    email: opt(f.email ?? ''),
+    headerText: opt(f.headerText ?? ''),
+    receiptHeading: opt(f.receiptHeading ?? ''),
+    receiptPrefix: f.receiptPrefix.trim().toUpperCase(),
+    receiptFooter: opt(f.receiptFooter ?? ''),
+    validityLabel: opt(f.validityLabel ?? '') ?? 'MEMBERSHIP VALID THRU',
+    thankYouMessage: opt(f.thankYouMessage ?? ''),
+    showLogo: f.showLogo ?? true,
+    gstEnabled: f.gstEnabled,
+    gstin: opt(f.gstin ?? ''),
+    gstLegalName: opt(f.gstLegalName ?? ''),
+    pricesIncludeGst: f.pricesIncludeGst,
+  };
+}
+
+export function BusinessDetailsForm({
+  settings,
+  onSaved,
+}: {
+  settings: GymSettings;
+  onSaved: (next: GymSettings) => void;
+}) {
+  return <BusinessDetailsFormInner key={settings.updatedAt} settings={settings} onSaved={onSaved} />;
+}
+
+function BusinessDetailsFormInner({
+  settings,
+  onSaved,
+}: {
+  settings: GymSettings;
+  onSaved: (next: GymSettings) => void;
+}) {
+  const [form, setForm] = useState<GymSettingsInput>(() => settingsToInput(settings));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+
+  const set = <K extends keyof GymSettingsInput>(k: K) => (v: GymSettingsInput[K]) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    setNotice(undefined);
+    setError(undefined);
+  };
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const updated = await api.updateSettings(buildSettingsPayload(form));
+      onSaved(updated);
+      setNotice('Business details saved.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+      <div>
+        <label className="label" htmlFor="biz-name">Business name *</label>
+        <input id="biz-name" className="input" required maxLength={120} value={form.businessName} onChange={(e) => set('businessName')(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="biz-prefix">Receipt prefix *</label>
+        <input id="biz-prefix" className="input uppercase" required maxLength={4} pattern="[A-Za-z0-9]{1,4}" value={form.receiptPrefix} onChange={(e) => set('receiptPrefix')(e.target.value.toUpperCase())} />
+      </div>
+      <div className="sm:col-span-2">
+        <label className="label" htmlFor="biz-addr">Address *</label>
+        <textarea id="biz-addr" className="input min-h-20" required maxLength={500} value={form.address} onChange={(e) => set('address')(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="biz-city">City</label>
+        <input id="biz-city" className="input" maxLength={80} value={form.city ?? ''} onChange={(e) => set('city')(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="biz-state">State</label>
+        <input id="biz-state" className="input" maxLength={80} value={form.state ?? ''} onChange={(e) => set('state')(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="biz-pin">PIN code</label>
+        <input id="biz-pin" className="input" maxLength={12} value={form.pinCode ?? ''} onChange={(e) => set('pinCode')(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="biz-phone">Contact number</label>
+        <input id="biz-phone" className="input" maxLength={20} value={form.phone ?? ''} onChange={(e) => set('phone')(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="biz-email">Email address</label>
+        <input id="biz-email" type="email" className="input" maxLength={160} value={form.email ?? ''} onChange={(e) => set('email')(e.target.value)} />
+      </div>
+      <div>
+        <label className="label" htmlFor="biz-header">Receipt header info</label>
+        <input id="biz-header" className="input" maxLength={300} value={form.headerText ?? ''} onChange={(e) => set('headerText')(e.target.value)} />
+      </div>
+
+      <div className="sm:col-span-2 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-2">
+        <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+          <input type="checkbox" checked={form.gstEnabled} onChange={(e) => set('gstEnabled')(e.target.checked)} />
+          Enable GST
+        </label>
+        {form.gstEnabled && (
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={form.pricesIncludeGst} onChange={(e) => set('pricesIncludeGst')(e.target.checked)} />
+            Prices include GST
+          </label>
+        )}
+      </div>
+
+      {form.gstEnabled && (
+        <>
+          <div>
+            <label className="label" htmlFor="biz-gstin">GSTIN *</label>
+            <input id="biz-gstin" className="input uppercase" required maxLength={15} value={form.gstin ?? ''} onChange={(e) => set('gstin')(e.target.value.toUpperCase())} />
+          </div>
+          <div>
+            <label className="label" htmlFor="biz-legal">GST legal name *</label>
+            <input id="biz-legal" className="input" required maxLength={120} value={form.gstLegalName ?? ''} onChange={(e) => set('gstLegalName')(e.target.value)} />
+          </div>
+        </>
+      )}
+
+      {error && <p className="alert sm:col-span-2" role="alert">{error}</p>}
+      {notice && <p className="text-sm text-emerald-800 sm:col-span-2" role="status">{notice}</p>}
+
+      <div className="flex justify-end gap-2 sm:col-span-2">
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => {
+            setForm(settingsToInput(settings));
+            setError(undefined);
+            setNotice(undefined);
+          }}
+        >
+          Cancel
+        </button>
+        <button type="submit" className="btn-primary" disabled={busy}>
+          <Icon name="save" />
+          {busy ? 'Saving…' : 'Save details'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function ReceiptDesignForm({
+  settings,
+  onSaved,
+}: {
+  settings: GymSettings;
+  onSaved: (next: GymSettings) => void;
+}) {
+  return <ReceiptDesignFormInner key={settings.updatedAt} settings={settings} onSaved={onSaved} />;
+}
+
+function ReceiptDesignFormInner({
+  settings,
+  onSaved,
+}: {
+  settings: GymSettings;
+  onSaved: (next: GymSettings) => void;
+}) {
+  const [form, setForm] = useState<GymSettingsInput>(() => settingsToInput(settings));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+
+  const set = <K extends keyof GymSettingsInput>(k: K) => (v: GymSettingsInput[K]) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    setNotice(undefined);
+    setError(undefined);
+  };
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const updated = await api.updateSettings(buildSettingsPayload(form));
+      onSaved(updated);
+      setNotice('Receipt design saved.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+        <div>
+          <label className="label" htmlFor="des-heading">Receipt heading</label>
+          <input id="des-heading" className="input" maxLength={120} placeholder={settings.businessName} value={form.receiptHeading ?? ''} onChange={(e) => set('receiptHeading')(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor="des-validity">Membership validity label</label>
+          <input id="des-validity" className="input" maxLength={60} value={form.validityLabel ?? ''} onChange={(e) => set('validityLabel')(e.target.value)} />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="des-thanks">Thank-you message</label>
+          <input id="des-thanks" className="input" maxLength={300} value={form.thankYouMessage ?? ''} onChange={(e) => set('thankYouMessage')(e.target.value)} />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="des-footer">Footer text</label>
+          <textarea id="des-footer" className="input min-h-20" maxLength={300} value={form.receiptFooter ?? ''} onChange={(e) => set('receiptFooter')(e.target.value)} />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <input type="checkbox" checked={form.showLogo !== false} onChange={(e) => set('showLogo')(e.target.checked)} />
+            Show business logo on receipts
+          </label>
+        </div>
+
+        {error && <p className="alert sm:col-span-2" role="alert">{error}</p>}
+        {notice && <p className="text-sm text-emerald-800 sm:col-span-2" role="status">{notice}</p>}
+
+        <div className="flex justify-end gap-2 sm:col-span-2">
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              setForm(settingsToInput(settings));
+              setError(undefined);
+              setNotice(undefined);
+            }}
+          >
+            Cancel
+          </button>
+          <button type="submit" className="btn-primary" disabled={busy}>
+            <Icon name="save" />
+            {busy ? 'Saving…' : 'Save design'}
+          </button>
+        </div>
+      </form>
+
+      <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-3">
+        <AssetSlot kind="LOGO" label="Business logo" currentUrl={settings.logoUrl} onUpdated={onSaved} />
+        <AssetSlot kind="HEADER_IMAGE" label="Header image" currentUrl={settings.headerImageUrl} onUpdated={onSaved} />
+        <AssetSlot kind="RECEIPT_ASSET" label="Footer asset" currentUrl={settings.receiptAssetUrl} onUpdated={onSaved} />
+      </div>
+    </div>
+  );
+}
+
+function AssetSlot({
+  kind,
+  label,
+  currentUrl,
+  onUpdated,
+}: {
+  kind: AssetKind;
+  label: string;
+  currentUrl: string | null;
+  onUpdated: (next: GymSettings) => void;
+}) {
+  const [staged, setStaged] = useState<{ file: File; preview: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    return () => {
+      if (staged) URL.revokeObjectURL(staged.preview);
+    };
+  }, [staged]);
+
+  function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    setError(undefined);
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!ALLOWED_FILE_TYPES.has(file.type)) {
+      return setError('Use PNG, JPG, JPEG, or WebP.');
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return setError('Image must be 500 KB or smaller.');
+    }
+    setStaged({ file, preview: URL.createObjectURL(file) });
+  }
+
+  async function saveUpload() {
+    if (!staged) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.uploadAsset(kind, staged.file);
+      const next = await api.getSettings();
+      onUpdated(next);
+      setStaged(null);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeCurrent() {
+    if (!window.confirm(`Remove ${label.toLowerCase()} from new receipts?`)) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.removeAsset(kind);
+      onUpdated(await api.getSettings());
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const shownUrl = staged ? staged.preview : currentUrl ? assetUrl(currentUrl) : null;
+
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+      <p className="text-sm font-medium text-slate-800">{label}</p>
+      <div className="grid h-24 place-items-center overflow-hidden rounded-md bg-slate-50 p-2">
+        {shownUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={shownUrl} alt={label} className="max-h-20 max-w-full object-contain" />
+        ) : (
+          <span className="text-xs text-slate-400">None</span>
+        )}
+      </div>
+      {error && <p className="text-xs text-red-700" role="alert">{error}</p>}
+      <div className="flex flex-wrap gap-1.5">
+        <label className="btn cursor-pointer px-2.5 py-1.5 text-xs">
+          <Icon name="upload" className="size-3.5" />
+          {currentUrl ? 'Replace' : 'Upload'}
+          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={busy} onChange={onFile} />
+        </label>
+        {staged && (
+          <>
+            <button type="button" className="btn-primary px-2.5 py-1.5 text-xs" disabled={busy} onClick={saveUpload}>
+              {busy ? 'Uploading…' : 'Save'}
+            </button>
+            <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => setStaged(null)}>
+              Cancel
+            </button>
+          </>
+        )}
+        {!staged && currentUrl && (
+          <button type="button" className="btn px-2.5 py-1.5 text-xs text-red-700" disabled={busy} onClick={removeCurrent}>
+            Remove
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CatalogueManager({
+  onChanged,
+  gstEnabled = false,
+}: {
+  onChanged?: () => void;
+  gstEnabled?: boolean;
+}) {
+  const [search, setSearch] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const items = useApi(() => api.listAdminCatalogue(search.trim() || undefined), `admin-cat:${search}:${reloadKey}`);
+  const [editing, setEditing] = useState<CatalogueItem | null>(null);
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+  const [gstRate, setGstRate] = useState('0');
+  const [sacCode, setSacCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  function startNew() {
+    setEditing(null);
+    setName('');
+    setPrice('');
+    setGstRate('0');
+    setSacCode('');
+    setError(undefined);
+  }
+
+  function startEdit(item: CatalogueItem) {
+    setEditing(item);
+    setName(item.name);
+    setPrice(item.price);
+    setGstRate(item.gstRate);
+    setSacCode(item.sacCode ?? '');
+    setError(undefined);
+  }
+
+  async function saveItem() {
+    if (!name.trim() || !price.trim()) {
+      return setError('Name and price are required.');
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      const payload = {
+        name: name.trim(),
+        price: price.trim(),
+        ...(gstEnabled ? { gstRate: gstRate.trim() || '0', sacCode: sacCode.trim() || undefined } : {}),
+      };
+      if (editing) {
+        await api.updateCatalogueItem(editing.id, payload);
+      } else {
+        await api.createCatalogueItem(payload);
+      }
+      startNew();
+      setReloadKey((n) => n + 1);
+      onChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleActive(item: CatalogueItem) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.updateCatalogueItem(item.id, { active: !item.active });
+      setReloadKey((n) => n + 1);
+      onChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div
+        className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-12"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            void saveItem();
+          }
+        }}
+      >
+        <div className="sm:col-span-5">
+          <label className="label" htmlFor="cat-name">{editing ? 'Edit item name' : 'New item name'}</label>
+          <input id="cat-name" className="input" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="sm:col-span-3">
+          <label className="label" htmlFor="cat-price">Price (₹)</label>
+          <input id="cat-price" className="input" inputMode="decimal" placeholder="1500" value={price} onChange={(e) => setPrice(e.target.value)} />
+        </div>
+        {gstEnabled && (
+          <>
+            <div className="sm:col-span-2">
+              <label className="label" htmlFor="cat-gst">GST %</label>
+              <input id="cat-gst" className="input" inputMode="decimal" value={gstRate} onChange={(e) => setGstRate(e.target.value)} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="label" htmlFor="cat-sac">SAC</label>
+              <input id="cat-sac" className="input" maxLength={8} value={sacCode} onChange={(e) => setSacCode(e.target.value)} />
+            </div>
+          </>
+        )}
+        <div className="flex items-end gap-2 sm:col-span-4">
+          <button type="button" className="btn-primary" disabled={busy} onClick={() => void saveItem()}>
+            <Icon name={editing ? 'save' : 'plus'} />
+            {editing ? 'Update' : 'Add item'}
+          </button>
+          {editing && (
+            <button type="button" className="btn" disabled={busy} onClick={startNew}>
+              Cancel
+            </button>
+          )}
+        </div>
+        {error && <p className="alert sm:col-span-12" role="alert">{error}</p>}
+      </div>
+
+      <div className="relative">
+        <Icon name="search" className="pointer-events-none absolute top-2.5 left-3 text-slate-400" />
+        <input
+          className="input pl-9"
+          placeholder="Search catalogue…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+
+      {items.error ? (
+        <p className="alert" role="alert">{items.error}</p>
+      ) : !items.data ? (
+        <p className="text-sm text-slate-500">Loading…</p>
+      ) : items.data.length === 0 ? (
+        <p className="text-sm text-slate-500">No items found.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {items.data.map((item) => (
+            <li key={item.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                  <span>{displayCatalogueName(item.name)}</span>
+                  {isTemporaryCatalogueItem(item.name) && (
+                    <span className="chip bg-amber-100 text-amber-900">Test</span>
+                  )}
+                  {!item.active && (
+                    <span className="chip bg-slate-100 text-slate-600">Inactive</span>
+                  )}
+                </p>
+                <p className="text-xs text-slate-500">{inr(item.price)}</p>
+              </div>
+              <button type="button" className="btn px-2.5 py-1 text-xs" disabled={busy} onClick={() => startEdit(item)}>
+                Edit
+              </button>
+              <button
+                type="button"
+                className="btn px-2.5 py-1 text-xs"
+                disabled={busy}
+                onClick={() => toggleActive(item)}
+              >
+                {item.active ? 'Deactivate' : 'Activate'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

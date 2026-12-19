@@ -1,8 +1,12 @@
 'use client';
 
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { createContext, use, useEffect, useState } from 'react';
 import { SheetsChip } from '@/components/sheets-status';
 import { ApiError, api } from '@/lib/api/client';
+import { AuthProvider, useAuth } from './auth-provider';
+import { Icon } from './icon';
 
 type Problem = 'server' | 'database' | 'migrations' | 'error';
 type Health = { state: 'checking' | 'ok' } | { state: Problem; detail?: string; retryIn: number };
@@ -87,18 +91,51 @@ const HealthContext = createContext<ReturnType<typeof useHealth> | null>(null);
  * (the page) is always rendered, as Next.js needs; the page waits for the server with <WhenReady>.
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
+  return (
+    <AuthProvider>
+      <ShellInner>{children}</ShellInner>
+    </AuthProvider>
+  );
+}
+
+function ShellInner({ children }: { children: React.ReactNode }) {
   const value = useHealth();
   const { health } = value;
   const text = 'retryIn' in health ? TEXT[health.state] : undefined;
+  const { admin, loading: authLoading, openLogin, signOut } = useAuth();
+  const pathname = usePathname();
+  const navLink = (href: string, label: string) => {
+    const active = pathname === href;
+    return (
+      <Link
+        href={href}
+        className={`rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors ${
+          active ? 'bg-ink text-white' : 'text-slate-700 hover:bg-slate-100'
+        }`}
+      >
+        {label}
+      </Link>
+    );
+  };
 
   return (
     <HealthContext value={value}>
       <div className="flex flex-1 flex-col">
         <header className="border-b border-slate-200 bg-white print:hidden">
           <div className="mx-auto flex max-w-[88rem] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-            <p className="font-semibold tracking-wide">BAR N BOX</p>
-            <span className="chip bg-slate-100 text-slate-600">Receipt Maker</span>
-            <span className="ml-auto">
+            <Link href="/" className="font-semibold tracking-wide text-slate-900">
+              BAR N BOX
+            </Link>
+            {admin ? (
+              <nav aria-label="Admin navigation" className="flex flex-wrap items-center gap-1">
+                {navLink('/', 'Receipt Maker')}
+                {navLink('/admin/receipts', 'Saved Receipts')}
+                {navLink('/admin/settings', 'Admin Settings')}
+              </nav>
+            ) : (
+              <span className="chip bg-slate-100 text-slate-600">Receipt Maker</span>
+            )}
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               {health.state === 'ok' ? (
                 <SheetsChip />
               ) : text ? (
@@ -106,7 +143,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               ) : (
                 <span className="chip bg-slate-100 text-slate-600">Connecting…</span>
               )}
-            </span>
+              {!authLoading &&
+                (admin ? (
+                  <button type="button" className="btn py-1.5 text-xs" onClick={signOut}>
+                    <Icon name="logout" />
+                    Logout
+                  </button>
+                ) : (
+                  <button type="button" className="btn py-1.5 text-xs" onClick={openLogin}>
+                    <Icon name="login" />
+                    Admin Login
+                  </button>
+                ))}
+            </div>
           </div>
         </header>
         <main className="mx-auto w-full max-w-[88rem] flex-1 p-4">{children}</main>

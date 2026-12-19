@@ -4,14 +4,16 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { useAuth } from '@/components/auth-provider';
+import { BusinessDetailsForm, CatalogueManager, ReceiptDesignForm } from '@/components/admin-forms';
 import { BnbReceipt, useMixcase } from '@/components/bnb-receipt';
 import { Icon, type IconName } from '@/components/icon';
 import { ReceiptActions } from '@/components/receipt-actions';
 import { SheetBadge, SheetSyncLine } from '@/components/sheets-status';
 import { ApiError, api, errorMessage } from '@/lib/api/client';
-import type { CatalogueItem, DraftPdfInput, GymSettings, Issuer, PaymentMethod, Quote, Receipt, ReceiptInput, ReceiptSummary, SheetStatus } from '@/lib/api/types';
-import { PAYMENT_METHODS } from '@/lib/api/types';
-import { displayCatalogueName, inr, receiptDate, receiptDay, receiptTime } from '@/lib/format';
+import type { ActivePaymentMethod, CardType, CatalogueItem, DraftPdfInput, GymSettings, Issuer, Quote, Receipt, ReceiptInput, ReceiptSummary, SheetStatus } from '@/lib/api/types';
+import { CARD_TYPES, PAYMENT_METHODS } from '@/lib/api/types';
+import { cardLastFourProblem, displayCatalogueName, inr, receiptDate, receiptDay, receiptTime, upiIdProblem } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 
@@ -26,8 +28,12 @@ interface Form {
   membershipEnd: string;
   lines: { catalogueItemId: string; quantity: number }[];
   discount: string;
-  paymentMethod: PaymentMethod;
+  paymentMethod: ActivePaymentMethod;
   amountReceived: string;
+  cardType: CardType | '';
+  cardLastFour: string;
+  upiId: string;
+  showPaymentDetails: boolean;
   /** Why a saved receipt is being corrected (reissue only). */
   reason: string;
 }
@@ -41,6 +47,10 @@ const EMPTY: Form = {
   discount: '',
   paymentMethod: 'CASH',
   amountReceived: '',
+  cardType: '',
+  cardLastFour: '',
+  upiId: '',
+  showPaymentDetails: true,
   reason: '',
 };
 
@@ -52,14 +62,57 @@ const fromReceipt = (r: Receipt): Form => ({
   membershipEnd: r.membershipEnd?.slice(0, 10) ?? '',
   lines: r.items.map((i) => ({ catalogueItemId: i.catalogueItemId, quantity: i.quantity })),
   discount: r.discount === '0' ? '' : r.discount,
-  paymentMethod: r.paymentMethod,
+  paymentMethod: r.paymentMethod === 'BANK_TRANSFER' ? 'CASH' : r.paymentMethod,
+  amountReceived: r.paymentMethod === 'CASH' ? r.amountReceived : '',
+  cardType: r.cardType ?? '',
+  cardLastFour: r.cardLastFour ?? '',
+  upiId: r.upiId ?? '',
+  showPaymentDetails: r.showPaymentDetails ?? true,
 });
 
-const issuerOf = ({ businessName, address, phone, logoSha256, gstin, gstLegalName, receiptFooter }: GymSettings): Issuer => ({
+const issuerOf = ({
   businessName,
   address,
+  city,
+  state,
+  pinCode,
   phone,
+  email,
+  headerText,
+  receiptHeading,
+  validityLabel,
+  thankYouMessage,
+  showLogo,
   logoSha256,
+  logoAssetId,
+  logoUrl,
+  headerImageAssetId,
+  headerImageUrl,
+  receiptAssetId,
+  receiptAssetUrl,
+  gstin,
+  gstLegalName,
+  receiptFooter,
+}: GymSettings): Issuer => ({
+  businessName,
+  address,
+  city,
+  state,
+  pinCode,
+  phone,
+  email,
+  headerText,
+  receiptHeading,
+  validityLabel,
+  thankYouMessage,
+  showLogo,
+  logoSha256,
+  logoAssetId,
+  logoUrl,
+  headerImageAssetId,
+  headerImageUrl,
+  receiptAssetId,
+  receiptAssetUrl,
   gstin,
   gstLegalName,
   receiptFooter,
@@ -101,10 +154,12 @@ export default function ReceiptMaker() {
     <Editor
       key={`${reissueId}:${run}`}
       catalogue={catalogue.data}
+      settings={settings.data}
       issuer={issuerOf(settings.data)}
       gstEnabled={settings.data.gstEnabled}
       original={original.data ?? null}
       onPricesChanged={catalogue.reload}
+      onSettingsChanged={settings.reload}
       onReset={() => (reissueId ? router.replace('/') : setRun((n) => n + 1))}
     />
   );
@@ -122,20 +177,26 @@ function useNow() {
 
 function Editor({
   catalogue,
+  settings,
   issuer,
   gstEnabled,
   original,
   onPricesChanged,
+  onSettingsChanged,
   onReset,
 }: {
   catalogue: CatalogueItem[];
+  settings: GymSettings;
   issuer: Issuer;
   gstEnabled: boolean;
   original: Receipt | null;
   /** The server quoted a price the loaded catalogue does not show: load it again. */
   onPricesChanged: () => void;
+  onSettingsChanged: () => void;
   onReset: () => void;
 }) {
+  const { admin } = useAuth();
+  const [manageCatalogue, setManageCatalogue] = useState(false);
   const byId = new Map(catalogue.map((i) => [i.id, i]));
   const initial = original ? fromReceipt(original) : EMPTY;
   const [form, setForm] = useState(initial);
@@ -159,6 +220,18 @@ function Editor({
     setForm((f) => ({ ...f, [field]: e.target.value }));
   const setLines = (update: (lines: Form['lines']) => Form['lines']) => setForm((f) => ({ ...f, lines: update(f.lines) }));
   const cash = form.paymentMethod === 'CASH';
+  const card = form.paymentMethod === 'CARD';
+  const upi = form.paymentMethod === 'UPI';
+
+  function selectPaymentMethod(method: ActivePaymentMethod) {
+    setForm((f) => ({
+      ...f,
+      paymentMethod: method,
+      ...(method !== 'CASH' ? { amountReceived: '' } : {}),
+      ...(method !== 'CARD' ? { cardType: '', cardLastFour: '' } : {}),
+      ...(method !== 'UPI' ? { upiId: '' } : {}),
+    }));
+  }
 
   // Totals always come from the server (prices live in the database); the preview follows each edit.
   const quoteInput = {
@@ -184,6 +257,11 @@ function Editor({
       : fresh && shown && Number(shown.amountReceived) < Number(shown.total)
         ? `Less than total (${inr(shown.total)}).`
         : undefined;
+  const cardLastFourError = card && form.cardLastFour ? cardLastFourProblem(form.cardLastFour) : undefined;
+  const upiError = upi && form.upiId ? upiIdProblem(form.upiId) : undefined;
+  const cardMissing = card && (!form.cardType || !!cardLastFourProblem(form.cardLastFour));
+  const upiMissing = upi && !!upiIdProblem(form.upiId);
+  const paymentIncomplete = cardMissing || upiMissing;
   const itemsError = quote.error && !discountError ? quote.error : undefined;
   // Keeps the "Add item" list honest after a price change (the lines already use the quote).
   const pricesChanged = !!shown?.lines.some((l) => {
@@ -267,6 +345,12 @@ function Editor({
   /** Confirmed: save exactly the confirmed totals, or show what changed and ask again. */
   async function save() {
     if (!confirm || busy || saved) return;
+    const paymentFields =
+      form.paymentMethod === 'CARD'
+        ? { cardType: form.cardType as CardType, cardLastFour: form.cardLastFour }
+        : form.paymentMethod === 'UPI'
+          ? { upiId: form.upiId.trim() }
+          : {};
     const input: ReceiptInput = {
       memberName: form.memberName.trim(),
       memberCode: optional(form.memberCode),
@@ -278,6 +362,8 @@ function Editor({
       notes: original?.notes ?? undefined,
       ...quoteInput,
       paymentMethod: form.paymentMethod,
+      ...paymentFields,
+      showPaymentDetails: form.showPaymentDetails,
       quoteHash: confirm.quote.quoteHash,
     };
     const payload = JSON.stringify([input, original?.id, form.reason]);
@@ -326,6 +412,10 @@ function Editor({
     sgstAmount: shown?.sgstAmount ?? '0',
     total: shown?.total ?? '0',
     paymentMethod: form.paymentMethod,
+    cardType: card && form.cardType ? form.cardType : null,
+    cardLastFour: card && form.cardLastFour ? form.cardLastFour : null,
+    upiId: upi && form.upiId.trim() ? form.upiId.trim() : null,
+    showPaymentDetails: form.showPaymentDetails,
     amountReceived: shown?.amountReceived ?? '0',
     changeDue: shown?.changeDue ?? '0',
     gstApplied: shown?.gstApplied ?? false,
@@ -343,8 +433,8 @@ function Editor({
   const short = !!q && Number(q.amountReceived) < Number(q.total);
   const methodLabel = PAYMENT_METHODS.find((m) => m.value === form.paymentMethod)?.label ?? '';
   const current = fresh ? shown : null; // server totals for exactly what is on screen
-  const canSave = !busy && !!form.lines.length && !discountError && !receivedError && !itemsError;
-  const canUseDraft = !busy && !!current && !discountError && !receivedError && !itemsError;
+  const canSave = !busy && !!form.lines.length && !discountError && !receivedError && !paymentIncomplete && !itemsError;
+  const canUseDraft = !busy && !!current && !discountError && !receivedError && !paymentIncomplete && !itemsError;
   const draftInput: DraftPdfInput | undefined = canUseDraft
     ? {
         memberName: optional(form.memberName),
@@ -355,6 +445,11 @@ function Editor({
         notes: original?.notes ?? undefined,
         ...quoteInput,
         paymentMethod: form.paymentMethod,
+        ...(card && form.cardType && form.cardLastFour
+          ? { cardType: form.cardType, cardLastFour: form.cardLastFour }
+          : {}),
+        ...(upi && form.upiId.trim() ? { upiId: form.upiId.trim() } : {}),
+        showPaymentDetails: form.showPaymentDetails,
         reissuedFromId: original?.id,
       }
     : undefined;
@@ -362,7 +457,11 @@ function Editor({
     ? 'Add at least one item.'
     : discountError || receivedError || itemsError
       ? 'Fix form errors.'
-      : 'Calculating…';
+      : cardMissing
+        ? 'Enter card type and last 4 digits.'
+        : upiMissing
+          ? 'Enter a valid UPI ID.'
+          : 'Calculating…';
   const saveLabel = busy && !confirm ? 'Checking…' : 'Save receipt';
   const show = (v: typeof view) => {
     setView(v);
@@ -461,6 +560,28 @@ function Editor({
                   </ul>
                 )}
                 {itemsError && <p className="alert" role="alert">{itemsError}</p>}
+                {admin && (
+                  <div className="border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      className="btn text-xs"
+                      onClick={() => setManageCatalogue((v) => !v)}
+                    >
+                      {manageCatalogue ? 'Hide catalogue manager' : 'Manage catalogue'}
+                    </button>
+                    {manageCatalogue && (
+                      <div className="mt-3">
+                        <CatalogueManager
+                          gstEnabled={gstEnabled}
+                          onChanged={() => {
+                            onPricesChanged();
+                            quote.reload();
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </Panel>
 
@@ -477,17 +598,38 @@ function Editor({
             <Panel
               icon="payment"
               title="Payment"
-              summary={receivedError ? 'Check cash received' : cash && current ? `Cash · change ${inr(current.changeDue)}` : methodLabel}
+              summary={
+                receivedError
+                  ? 'Check cash received'
+                  : cardMissing
+                    ? 'Card · enter details'
+                    : upiMissing
+                      ? 'UPI · enter ID'
+                      : cash && current
+                        ? `Cash · change ${inr(current.changeDue)}`
+                        : card && form.cardType && form.cardLastFour
+                          ? `${CARD_TYPES.find((c) => c.value === form.cardType)?.label} · **** ${form.cardLastFour}`
+                          : upi && form.upiId.trim()
+                            ? `UPI · ${form.upiId.trim()}`
+                            : methodLabel
+              }
             >
               <fieldset className="sm:col-span-2">
                 <legend className="label">Payment method</legend>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="grid grid-cols-3 gap-2">
                   {PAYMENT_METHODS.map((m) => (
                     <label
                       key={m.value}
                       className="flex cursor-pointer items-center justify-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 has-checked:border-slate-900 has-checked:bg-slate-900 has-checked:text-white has-focus-visible:ring-2 has-focus-visible:ring-slate-400"
                     >
-                      <input type="radio" name="paymentMethod" className="sr-only" value={m.value} checked={form.paymentMethod === m.value} onChange={set('paymentMethod')} />
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        className="sr-only"
+                        value={m.value}
+                        checked={form.paymentMethod === m.value}
+                        onChange={() => selectPaymentMethod(m.value)}
+                      />
                       {m.label}
                     </label>
                   ))}
@@ -495,7 +637,7 @@ function Editor({
               </fieldset>
               {cash && (
                 <>
-                  <Field label="Cash received (₹)" id="amountReceived" error={receivedError} hint="Leave blank for exact total.">
+                  <Field label="Amount received (₹)" id="amountReceived" error={receivedError} hint="Leave blank for exact total.">
                     <input
                       id="amountReceived"
                       className="input"
@@ -506,7 +648,7 @@ function Editor({
                       aria-invalid={!!receivedError}
                     />
                   </Field>
-                  <Field label="Change" id="change">
+                  <Field label="Change / Balance" id="change">
                     <output id="change" className="locked flex items-center gap-1 tabular-nums">
                       <Icon name="lock" className="size-3 text-slate-400" />
                       {current ? inr(current.changeDue) : '…'}
@@ -514,6 +656,73 @@ function Editor({
                   </Field>
                 </>
               )}
+              {card && (
+                <>
+                  <Field label="Card type *" id="cardType">
+                    <select
+                      id="cardType"
+                      className="input"
+                      required
+                      value={form.cardType}
+                      onChange={set('cardType')}
+                    >
+                      <option value="">Select card type…</option>
+                      {CARD_TYPES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Card last 4 digits *" id="cardLastFour" error={cardLastFourError}>
+                    <input
+                      id="cardLastFour"
+                      className="input tabular-nums"
+                      inputMode="numeric"
+                      maxLength={4}
+                      pattern="\d{4}"
+                      required
+                      placeholder="4242"
+                      autoComplete="off"
+                      value={form.cardLastFour}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          cardLastFour: e.target.value.replace(/\D/g, '').slice(0, 4),
+                        }))
+                      }
+                      aria-invalid={!!cardLastFourError}
+                    />
+                  </Field>
+                </>
+              )}
+              {upi && (
+                <div className="sm:col-span-2">
+                  <Field label="UPI ID *" id="upiId" error={upiError}>
+                    <input
+                      id="upiId"
+                      className="input"
+                      required
+                      maxLength={100}
+                      placeholder="name@okaxis"
+                      autoComplete="off"
+                      value={form.upiId}
+                      onChange={set('upiId')}
+                      aria-invalid={!!upiError}
+                    />
+                  </Field>
+                </div>
+              )}
+              <div className="sm:col-span-2 border-t border-slate-100 pt-2">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={form.showPaymentDetails}
+                    onChange={(e) => setForm((f) => ({ ...f, showPaymentDetails: e.target.checked }))}
+                  />
+                  Show payment details
+                </label>
+              </div>
             </Panel>
 
             <Panel
@@ -530,31 +739,83 @@ function Editor({
               </Field>
             </Panel>
           </fieldset>
+        </form>
 
-          <Panel icon="receipt" title="Receipt information" summary={saved ? saved.receiptNumber : 'Assigned on save'} badge="Auto">
-            <dl className="contents">
-              <Locked label="Receipt number">{saved?.receiptNumber ?? 'Assigned on save'}</Locked>
-              <Locked label="Date and time">
-                {saved
-                  ? `${receiptDate(saved.issuedAt)}, ${receiptTime(saved.issuedAt)}`
-                  : `${receiptDate(now)}, ${receiptTime(now)}`}
-              </Locked>
-            </dl>
-          </Panel>
+        <Panel
+          icon="receipt"
+          title="Receipt information"
+          summary={saved ? saved.receiptNumber : `${settings.receiptPrefix} · Assigned on save`}
+          badge={admin ? 'Admin' : 'Auto'}
+        >
+          <dl className="contents">
+            <Locked label="Receipt number">{saved?.receiptNumber ?? 'Assigned on save'}</Locked>
+            <Locked label="Date and time">
+              {saved
+                ? `${receiptDate(saved.issuedAt)}, ${receiptTime(saved.issuedAt)}`
+                : `${receiptDate(now)}, ${receiptTime(now)}`}
+            </Locked>
+          </dl>
+          {admin && (
+            <p className="text-xs text-slate-600 sm:col-span-2">
+              Series prefix: <strong>{settings.receiptPrefix}</strong> · GST: <strong>{gstEnabled ? 'On' : 'Off'}</strong>.
+              Change prefix and tax settings in Business details below or{' '}
+              <Link className="underline" href="/admin/settings">Admin Settings</Link>.
+            </p>
+          )}
+        </Panel>
 
-          <Panel icon="business" title="Business details" summary={issuer.businessName} badge="Locked">
+        <Panel
+          icon="business"
+          title="Business details"
+          summary={issuer.businessName}
+          badge={admin ? 'Admin' : 'Locked'}
+        >
+          {admin ? (
+            <div className="sm:col-span-2">
+              <BusinessDetailsForm
+                settings={settings}
+                onSaved={() => {
+                  onSettingsChanged();
+                  quote.reload();
+                }}
+              />
+            </div>
+          ) : (
             <dl className="contents">
               <Locked label="Business name">{issuer.businessName}</Locked>
               <Locked label="Phone">{issuer.phone ?? '-'}</Locked>
               <Locked label="Address" wide>{issuer.address}</Locked>
+              {(issuer.city || issuer.state || issuer.pinCode) && (
+                <Locked label="Location" wide>
+                  {[[issuer.city, issuer.state].filter(Boolean).join(', '), issuer.pinCode].filter(Boolean).join(' - ')}
+                </Locked>
+              )}
+              {issuer.email && <Locked label="Email">{issuer.email}</Locked>}
               <Locked label="Footer and website" wide>{issuer.receiptFooter ?? '-'}</Locked>
               <Locked label="GST" wide>
                 {gstEnabled ? `GSTIN ${issuer.gstin}` : 'Off'}
               </Locked>
             </dl>
-          </Panel>
+          )}
+        </Panel>
 
-          <Panel icon="design" title="Receipt design" summary="80 mm thermal" badge="Fixed">
+        <Panel
+          icon="design"
+          title="Receipt design"
+          summary="80 mm thermal"
+          badge={admin ? 'Admin' : 'Fixed'}
+        >
+          {admin ? (
+            <div className="sm:col-span-2">
+              <ReceiptDesignForm
+                settings={settings}
+                onSaved={() => {
+                  onSettingsChanged();
+                  quote.reload();
+                }}
+              />
+            </div>
+          ) : (
             <dl className="contents">
               <Locked label="Template">BAR N BOX</Locked>
               <Locked label="Paper">80 mm thermal</Locked>
@@ -564,8 +825,8 @@ function Editor({
                 Beige paper, dark ink
               </Locked>
             </dl>
-          </Panel>
-        </form>
+          )}
+        </Panel>
 
         <RecentReceipts refresh={saved?.id} />
       </div>
@@ -697,10 +958,18 @@ function Editor({
               <Pair k="Payment" v={methodLabel} />
               {cash && (
                 <>
-                  <Pair k="Cash received" v={inr(q.amountReceived)} />
+                  <Pair k="Amount received" v={inr(q.amountReceived)} />
                   <Pair k="Change" v={inr(q.changeDue)} />
                 </>
               )}
+              {card && form.cardType && form.cardLastFour && (
+                <Pair
+                  k="Card"
+                  v={`${CARD_TYPES.find((c) => c.value === form.cardType)?.label} · **** ${form.cardLastFour}`}
+                />
+              )}
+              {upi && form.upiId.trim() && <Pair k="UPI ID" v={form.upiId.trim()} />}
+              {!form.showPaymentDetails && <Pair k="Receipt printout" v="Payment details hidden" />}
             </dl>
             <p className="alert">
               {original
