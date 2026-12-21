@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "BAR N BOX · Receipt maker",
-  description: "Receipts for the BAR N BOX front desk",
+  title: "BAR N BOX · Gym Billing",
+  description: "BAR N BOX Gym Billing and Member Management System",
   robots: { index: false, follow: false },
 };
 

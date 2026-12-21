@@ -20,6 +20,13 @@ export const CARD_TYPES: { value: CardType; label: string }[] = [
   { value: 'OTHER', label: 'Other' },
 ];
 
+export type PaperWidthMm = 80 | 100 | 120;
+export type DurationUnit = 'DAYS' | 'WEEKS' | 'MONTHS' | 'YEARS';
+export type PricingType = 'FIXED' | 'VARIABLE';
+export type MemberStatus = 'ACTIVE' | 'INACTIVE' | 'EXPIRED' | 'ARCHIVED';
+export type MemberGender = 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY';
+export type MemberIdYearMode = 'NONE' | 'CALENDAR_YEAR' | 'FINANCIAL_YEAR';
+
 export type AdminRole = 'ADMIN';
 export type AssetKind = 'LOGO' | 'HEADER_IMAGE' | 'RECEIPT_ASSET';
 
@@ -59,6 +66,12 @@ export interface GymSettingsInput {
   gstin?: string;
   gstLegalName?: string;
   pricesIncludeGst: boolean;
+  paperWidthMm?: PaperWidthMm;
+  memberIdPrefix?: string;
+  memberIdSeparator?: string;
+  memberIdDigits?: number;
+  memberIdStartNumber?: number;
+  memberIdYearMode?: MemberIdYearMode;
 }
 
 export type GymSettings = {
@@ -67,6 +80,12 @@ export type GymSettings = {
     : GymSettingsInput[K];
 } & {
   showLogo: boolean;
+  paperWidthMm: PaperWidthMm;
+  memberIdPrefix: string;
+  memberIdSeparator: string;
+  memberIdDigits: number;
+  memberIdStartNumber: number;
+  memberIdYearMode: MemberIdYearMode;
   logoSha256: string | null;
   logoAssetId: string | null;
   logoUrl: string | null;
@@ -77,6 +96,132 @@ export type GymSettings = {
   storageMode: 's3' | 'postgres';
   updatedAt: string;
 };
+
+export interface MembershipPlanInput {
+  planCode: string;
+  name: string;
+  description?: string;
+  durationValue: number;
+  durationUnit: DurationUnit;
+  pricingType: PricingType;
+  price: Money;
+  active?: boolean;
+  displayOrder?: number;
+}
+
+export interface MembershipPlan {
+  id: string;
+  planCode: string;
+  name: string;
+  description: string | null;
+  durationValue: number;
+  durationUnit: DurationUnit;
+  pricingType: PricingType;
+  price: Money;
+  active: boolean;
+  archivedAt: string | null;
+  displayOrder: number;
+  catalogueItemId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemberIdConfigInput {
+  memberIdPrefix: string;
+  memberIdSeparator: '' | '-' | '/' | '_';
+  memberIdDigits: number;
+  memberIdStartNumber: number;
+  memberIdYearMode: MemberIdYearMode;
+}
+
+export interface MemberIdPreview {
+  sample: string;
+  nextSequence: number;
+  scopeKey: string;
+}
+
+export interface MemberInput {
+  memberCode?: string;
+  name: string;
+  mobile?: string;
+  email?: string;
+  gender?: MemberGender;
+  dateOfBirth?: string;
+  address?: string;
+  membershipPlanId?: string;
+  membershipStartDate?: string;
+  membershipExpiryDate?: string;
+  status?: MemberStatus;
+  notes?: string;
+}
+
+export interface BillingMemberInput {
+  name: string;
+  mobile?: string;
+  gender?: MemberGender;
+}
+
+export interface BillingMember {
+  id: string;
+  memberCode: string;
+  name: string;
+  mobile: string | null;
+  membershipPlanId: string | null;
+  membershipPlanName: string | null;
+  membershipStartDate: string | null;
+  membershipExpiryDate: string | null;
+  status: MemberStatus;
+}
+
+export interface Member {
+  id: string;
+  memberCode: string;
+  name: string;
+  mobile: string | null;
+  email: string | null;
+  gender: MemberGender | null;
+  dateOfBirth: string | null;
+  address: string | null;
+  membershipPlanId: string | null;
+  membershipPlanName: string | null;
+  membershipPlan?: MembershipPlan | null;
+  membershipStartDate: string | null;
+  membershipExpiryDate: string | null;
+  status: MemberStatus;
+  notes: string | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MembershipHistoryItem {
+  id: string;
+  memberId: string;
+  membershipPlanId: string | null;
+  planName: string;
+  planCode: string | null;
+  priceCharged: Money | null;
+  eventType: string;
+  startDate: string | null;
+  expiryDate: string | null;
+  receiptId: string | null;
+  receipt?: { id: string; receiptNumber: string; issuedAt: string; total: Money; status: ReceiptStatus } | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface MemberDetail extends Member {
+  history: MembershipHistoryItem[];
+  receipts: ReceiptSummary[];
+}
+
+export interface MembersPage {
+  data: Member[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
 
 export interface CatalogueItemInput {
   name: string;
@@ -95,15 +240,23 @@ export interface CatalogueItem {
   gstRate: Money;
   sacCode: string | null;
   active: boolean;
+  membershipPlan?: Pick<
+    MembershipPlan,
+    'id' | 'planCode' | 'durationValue' | 'durationUnit' | 'pricingType' | 'displayOrder' | 'archivedAt'
+  > | null;
 }
 
 export interface ReceiptLineInput {
   catalogueItemId: string;
   quantity: number;
+  /** Required only when the selected item is a VARIABLE-priced plan (e.g. Personal Training). */
+  unitPrice?: Money;
 }
 
 export interface ReceiptInput {
-  memberName: string;
+  memberId?: string;
+  membershipPlanId?: string;
+  memberName?: string;
   memberCode?: string;
   memberPhone?: string;
   membershipType?: string;
@@ -121,12 +274,6 @@ export interface ReceiptInput {
   /** The `quoteHash` of the quote the user confirmed. */
   quoteHash: string;
 }
-
-/** Unsaved receipt payload sent to generate a thermal PDF without saving or allocating a number. */
-export type DraftPdfInput = Omit<ReceiptInput, 'memberName' | 'quoteHash'> & {
-  memberName?: string;
-  reissuedFromId?: string;
-};
 
 interface Totals {
   subtotal: Money;
@@ -200,6 +347,9 @@ export interface Receipt extends Totals {
   financialYear: string;
   status: ReceiptStatus;
   issuedAt: string;
+  memberId?: string | null;
+  membershipPlanId?: string | null;
+  paperWidthMm?: PaperWidthMm;
   memberName: string;
   memberCode: string | null;
   memberPhone: string | null;
@@ -222,23 +372,30 @@ export interface Receipt extends Totals {
   items: ReceiptItem[];
   reissuedFrom: { id: string; receiptNumber: string } | null;
   reissuedAs: { id: string; receiptNumber: string } | null;
-  /** Its copy in the Google Sheet (absent on receipts saved before Sheets sync existed). */
-  sheetSync?: { status: SheetSyncStatus; lastError: string | null; syncedAt: string | null } | null;
-  /** That copy as the server reports it, NOT_CONFIGURED while Sheets is not set up (GET /receipts/:id only). */
-  sheetStatus?: SheetStatus | null;
+  createdByAdminId?: string | null;
+  createdByUsername?: string | null;
 }
 
 /** A row of the receipt history (GET /receipts or GET /admin/receipts). */
 export type ReceiptSummary = Pick<
   Receipt,
-  'id' | 'receiptNumber' | 'status' | 'issuedAt' | 'memberName' | 'memberCode' | 'memberPhone' | 'total' | 'paymentMethod'
+  | 'id'
+  | 'receiptNumber'
+  | 'status'
+  | 'issuedAt'
+  | 'memberName'
+  | 'memberCode'
+  | 'memberPhone'
+  | 'total'
+  | 'paymentMethod'
+  | 'createdByAdminId'
+  | 'createdByUsername'
 > & {
   membershipType?: string | null;
   subtotal?: Money;
   discount?: Money;
   reissuedFrom?: { id: string; receiptNumber: string } | null;
   reissuedAs?: { id: string; receiptNumber: string } | null;
-  sheetStatus: SheetStatus | null;
 };
 
 export interface AdminReceiptsPage {
@@ -249,17 +406,9 @@ export interface AdminReceiptsPage {
   totalPages: number;
 }
 
-export type SheetSyncStatus = 'PENDING' | 'SYNCED' | 'FAILED';
-export type SheetStatus = SheetSyncStatus | 'NOT_CONFIGURED';
-
-export interface SheetsStatus {
-  /** connected: a receipt has reached the sheet. not_verified: set up, nothing copied yet. */
-  state: 'not_configured' | 'not_verified' | 'connected' | 'pending' | 'google_unavailable' | 'failed';
-  configured: boolean;
-  problem: string | null;
-  pending: number;
-  synced: number;
-  failed: number;
-  lastError: string | null;
-  lastSyncedAt: string | null;
+export interface AdminDashboard {
+  today: { receiptCount: number; totalAmount: Money };
+  month: { receiptCount: number; totalAmount: Money };
+  members: { total: number; active: number; expiringSoon: number };
+  recentReceipts: ReceiptSummary[];
 }

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Offline — BAR N BOX</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        background: #f8fafc;
+        color: #0f172a;
+        font-family: system-ui, -apple-system, sans-serif;
+        padding: 24px;
+      }
+      .box {
+        width: 100%;
+        max-width: 360px;
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        padding: 24px;
+        box-shadow: 0 4px 16px rgb(15 23 42 / 0.06);
+        text-align: center;
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        background: #d8ccb4;
+        color: #1e1a15;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        margin-bottom: 12px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 18px;
+      }
+      p {
+        margin: 0 0 20px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #475569;
+      }
+      button {
+        width: 100%;
+        min-height: 44px;
+        border: 0;
+        border-radius: 10px;
+        background: #1e1a15;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="box" role="alert">
+      <div class="badge">BAR N BOX</div>
+      <h1>Unable to connect</h1>
+      <p>Check your internet connection and tap below to reload the billing app.</p>
+      <button type="button" onclick="retryConnection()">Retry connection</button>
+    </main>
+    <script>
+      function retryConnection() {
+        window.location.href = 'https://gym-bill-reciept.vercel.app';
+      }
+      window.addEventListener('online', retryConnection);
+    </script>
+  </body>
+</html>

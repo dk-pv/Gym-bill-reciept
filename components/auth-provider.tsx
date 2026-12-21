@@ -4,6 +4,7 @@ import { createContext, use, useCallback, useEffect, useRef, useState } from 're
 import { api, errorMessage } from '@/lib/api/client';
 import type { AdminUser } from '@/lib/api/types';
 import { Icon } from './icon';
+import { useToast } from './toast-provider';
 
 interface AuthContextValue {
   admin: AdminUser | null;
@@ -22,6 +23,7 @@ export function useAuth() {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const toast = useToast();
   const [admin, setAdmin] = useState<AdminUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [loginOpen, setLoginOpen] = useState(false);
@@ -29,7 +31,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refreshAuth = useCallback(async () => {
     try {
       setAdmin(await api.me());
-    } catch {
+    } catch (e) {
+      // Only clear session state when unauthenticated (401/null), never on temporary 503/network outages.
+      if (e instanceof Error && 'status' in e && ((e as { status: number }).status === 503 || (e as { status: number }).status === 0)) {
+        return;
+      }
       setAdmin(null);
     } finally {
       setLoading(false);
@@ -44,9 +50,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAdmin(user);
         setLoading(false);
       },
-      () => {
+      (e: unknown) => {
         if (!active) return;
-        setAdmin(null);
+        const status = e && typeof e === 'object' && 'status' in e ? (e as { status: number }).status : undefined;
+        if (status !== 503 && status !== 0) {
+          setAdmin(null);
+        }
         setLoading(false);
       },
     );
@@ -58,10 +67,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     try {
       await api.logout();
+      toast.info('Signed out.');
     } finally {
       setAdmin(null);
     }
-  }, []);
+  }, [toast]);
 
   return (
     <AuthContext value={{ admin, loading, openLogin: () => setLoginOpen(true), signOut, refreshAuth }}>
@@ -71,6 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           onSuccess={(user) => {
             setAdmin(user);
             setLoginOpen(false);
+            toast.success(`Signed in as ${user.username}.`);
           }}
           onClose={() => setLoginOpen(false)}
         />
@@ -115,13 +126,29 @@ function LoginDialog({
   }
 
   return (
-    <dialog ref={dialog} className="modal" onClose={onClose} onCancel={(e) => busy && e.preventDefault()}>
-      <form className="space-y-4" onSubmit={submit}>
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">Admin Login</h2>
+    <dialog
+      ref={dialog}
+      className="modal modal-login"
+      aria-labelledby="admin-login-title"
+      onClose={onClose}
+      onCancel={(e) => busy && e.preventDefault()}
+    >
+      <form className="space-y-3.5" onSubmit={submit}>
+        <div className="flex items-center justify-between gap-2 border-b border-[#EEE9DC] pb-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#51463F] text-xs font-bold tracking-wider text-[#F1F0E9]">
+              BNB
+            </span>
+            <div className="min-w-0">
+              <h2 id="admin-login-title" className="truncate text-base font-semibold text-[#302B27] sm:text-lg">
+                Admin Login
+              </h2>
+              <p className="text-[11px] font-medium text-[#6E654E]">BAR N BOX</p>
+            </div>
+          </div>
           <button
             type="button"
-            className="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100"
+            className="grid size-9 shrink-0 place-items-center rounded-lg text-[#6E654E] hover:bg-[#F7F5EE] hover:text-[#302B27]"
             aria-label="Close"
             disabled={busy}
             onClick={() => dialog.current?.close()}
@@ -134,8 +161,11 @@ function LoginDialog({
           <label className="label" htmlFor="admin-identifier">Username or email</label>
           <input
             id="admin-identifier"
-            className="input"
+            className="input min-h-11"
             autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             required
             autoFocus
             value={identifier}
@@ -152,7 +182,7 @@ function LoginDialog({
             <input
               id="admin-password"
               type={showPassword ? 'text' : 'password'}
-              className="input pr-10"
+              className="input min-h-11 pr-11"
               autoComplete="current-password"
               required
               value={password}
@@ -163,7 +193,7 @@ function LoginDialog({
             />
             <button
               type="button"
-              className="absolute inset-y-0 right-0 grid w-10 place-items-center text-slate-500 hover:text-slate-800"
+              className="absolute inset-y-0 right-0 grid w-11 place-items-center text-[#6E654E] hover:text-[#302B27]"
               aria-label={showPassword ? 'Hide password' : 'Show password'}
               onClick={() => setShowPassword((s) => !s)}
             >
@@ -172,13 +202,18 @@ function LoginDialog({
           </div>
         </div>
 
-        {error && <p className="alert" role="alert">{error}</p>}
+        {error && <p className="alert text-xs sm:text-sm" role="alert">{error}</p>}
 
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn" disabled={busy} onClick={() => dialog.current?.close()}>
+        <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:justify-end">
+          <button
+            type="button"
+            className="btn min-h-11 w-full sm:w-auto"
+            disabled={busy}
+            onClick={() => dialog.current?.close()}
+          >
             Cancel
           </button>
-          <button type="submit" className="btn-primary" disabled={busy}>
+          <button type="submit" className="btn-primary min-h-11 w-full sm:w-auto" disabled={busy}>
             <Icon name="login" />
             {busy ? 'Signing in…' : 'Login'}
           </button>

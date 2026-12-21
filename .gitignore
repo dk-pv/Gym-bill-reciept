@@ -43,3 +43,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# android keystores & build artifacts
+*.jks
+*.keystore
+android/capacitor-cordova-android-plugins/sources/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json

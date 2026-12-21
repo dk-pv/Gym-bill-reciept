@@ -1,19 +1,30 @@
 import type {
+  AdminDashboard,
   AdminReceiptsPage,
   AdminUser,
   AssetKind,
+  BillingMember,
+  BillingMemberInput,
   CatalogueItem,
   CatalogueItemInput,
-  DraftPdfInput,
   GymSettings,
   GymSettingsInput,
+  Member,
+  MemberDetail,
+  MemberIdConfigInput,
+  MemberIdPreview,
+  MemberInput,
+  MembershipPlan,
+  MembershipPlanInput,
+  MembersPage,
+  MemberStatus,
+  PaperWidthMm,
+  PaymentMethod,
   Quote,
   Receipt,
   ReceiptInput,
   ReceiptStatus,
   ReceiptSummary,
-  SheetSyncStatus,
-  SheetsStatus,
   UploadedAsset,
 } from './types';
 
@@ -42,17 +53,22 @@ type Options = {
   retryAuth?: boolean;
 };
 
-let refreshPromise: Promise<boolean> | null = null;
+type RefreshOutcome = 'ok' | 'unauthorized' | 'unavailable';
+let refreshPromise: Promise<RefreshOutcome> | null = null;
 
-async function tryRefreshSession(): Promise<boolean> {
+async function tryRefreshSession(): Promise<RefreshOutcome> {
   if (!refreshPromise) {
     refreshPromise = fetch(`${API_URL}/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'x-csrf-protection': '1' },
     })
-      .then((r) => r.ok)
-      .catch(() => false)
+      .then((r): RefreshOutcome => {
+        if (r.ok) return 'ok';
+        if (r.status === 401 || r.status === 403) return 'unauthorized';
+        return 'unavailable';
+      })
+      .catch((): RefreshOutcome => 'unavailable')
       .finally(() => {
         refreshPromise = null;
       });
@@ -65,50 +81,75 @@ async function request<T>(
   path: string,
   { method = 'GET', json, file, headers, retryAuth = true }: Options = {},
 ): Promise<T> {
-  const send = () =>
-    fetch(`${API_URL}${path}`, {
-      method,
-      credentials: 'include',
-      headers: {
-        // Required by the API on every change, so other websites cannot post to it.
-        ...(method !== 'GET' && { 'x-csrf-protection': '1' }),
-        ...(json !== undefined && { 'content-type': 'application/json' }),
-        ...(file && { 'content-type': file.type || 'application/octet-stream' }),
-        ...headers,
-      },
-      body: file ?? (json === undefined ? undefined : JSON.stringify(json)),
-    });
+  const send = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      return await fetch(`${API_URL}${path}`, {
+        method,
+        credentials: 'include',
+        signal: controller.signal,
+        headers: {
+          // Required by the API on every change, so other websites cannot post to it.
+          ...(method !== 'GET' && { 'x-csrf-protection': '1' }),
+          ...(json !== undefined && { 'content-type': 'application/json' }),
+          ...(file && { 'content-type': file.type || 'application/octet-stream' }),
+          ...headers,
+        },
+        body: file ?? (json === undefined ? undefined : JSON.stringify(json)),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   let res: Response;
   try {
     res = await send();
     if (res.status === 401 && retryAuth && !path.startsWith('/auth/')) {
-      const refreshed = await tryRefreshSession();
-      if (refreshed) res = await send();
+      const outcome = await tryRefreshSession();
+      if (outcome === 'ok') {
+        res = await send();
+      } else if (outcome === 'unavailable') {
+        throw new ApiError(503, 'Service temporarily unavailable. Please try again.');
+      }
     }
-  } catch {
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      throw new ApiError(0, 'Request timed out. Please try again.');
+    }
     throw new ApiError(0, await unreachable());
   }
 
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { message?: string | string[] };
-    const message = Array.isArray(body.message) ? body.message.join('. ') : body.message;
-    throw new ApiError(res.status, message || `Request failed (${res.status})`, body);
+    const rawMessage = Array.isArray(body.message) ? body.message.join('. ') : body.message;
+    const message =
+      res.status === 503
+        ? rawMessage || 'Service temporarily unavailable. Please try again.'
+        : res.status >= 500
+          ? 'Server error. Please try again.'
+          : rawMessage || `Request failed (${res.status})`;
+    throw new ApiError(res.status, message, body);
   }
   if (res.status === 204) return undefined as T;
   return (res.headers.get('content-type')?.includes('json') ? res.json() : res.blob()) as Promise<T>;
 }
 
-/** Why a request got no answer: the server is not running, or it refuses this page's address (CORS). */
+/** Why a request got no answer: offline, server unreachable, or CORS refused this origin. */
 async function unreachable() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'No internet connection. Check your network and try again.';
+  }
   // A no-cors request needs no CORS permission, so it succeeds whenever the server answers.
   const running = await fetch(`${API_URL}/health`, { mode: 'no-cors', cache: 'no-store' }).then(
     () => true,
     () => false,
   );
   return running
-    ? `Request blocked for this address (${location.origin}).`
-    : 'Server unavailable. Please try again.';
+    ? `Request blocked by CORS for ${location.origin}. Check CORS_ORIGINS.`
+    : 'Billing server unreachable. Make sure the backend is running.';
 }
 
 const q = (params: object) => {
@@ -134,8 +175,15 @@ export const api = {
       return await request<AdminUser>('/auth/me', { retryAuth: false });
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
-        if (await tryRefreshSession()) {
-          return request<AdminUser>('/auth/me', { retryAuth: false }).catch(() => null);
+        const outcome = await tryRefreshSession();
+        if (outcome === 'ok') {
+          return request<AdminUser>('/auth/me', { retryAuth: false }).catch((inner) => {
+            if (inner instanceof ApiError && inner.status === 401) return null;
+            throw inner;
+          });
+        }
+        if (outcome === 'unavailable') {
+          throw new ApiError(503, 'Service temporarily unavailable. Please try again.');
         }
         return null;
       }
@@ -145,16 +193,72 @@ export const api = {
   /** The BAR N BOX header, business details, and receipt design settings. */
   getSettings: () => request<GymSettings>('/settings'),
   updateSettings: (input: GymSettingsInput) => request<GymSettings>('/settings', { method: 'PUT', json: input }),
+  updatePaperWidth: (paperWidthMm: PaperWidthMm) =>
+    request<GymSettings>('/settings/paper', { method: 'PUT', json: { paperWidthMm } }),
+  updateMemberIdConfig: (input: MemberIdConfigInput) =>
+    request<GymSettings>('/settings/member-id', { method: 'PUT', json: input }),
+  previewMemberId: (params?: {
+    prefix?: string;
+    separator?: string;
+    digits?: number;
+    startNumber?: number;
+    yearMode?: string;
+  }) => request<MemberIdPreview>(`/settings/member-id/preview${q(params ?? {})}`),
   uploadAsset: (kind: AssetKind, file: Blob) =>
     request<UploadedAsset>(`/admin/assets${q({ kind })}`, { method: 'POST', file }),
   removeAsset: (kind: AssetKind) => request<{ ok: boolean }>(`/admin/assets/${kind}`, { method: 'DELETE' }),
   fonts: () => request<{ mixcaseInstalled: boolean }>('/fonts'),
-  sheetsStatus: () => request<SheetsStatus>('/sheets/status'),
-  retrySheets: () => request<{ requeued: number }>('/sheets/retry', { method: 'POST' }),
+  getAdminDashboard: () => request<AdminDashboard>('/admin/dashboard'),
 
-  listCatalogue: () => request<CatalogueItem[]>('/catalogue'),
-  listAdminCatalogue: (query?: string) =>
-    request<CatalogueItem[]>(`/catalogue${q({ includeInactive: true, q: query })}`),
+  listPlans: () => request<MembershipPlan[]>('/plans'),
+  listAdminPlans: (includeInactive = true, includeArchived = true) =>
+    request<MembershipPlan[]>(`/plans${q({ includeInactive, includeArchived })}`),
+  createPlan: (input: MembershipPlanInput) =>
+    request<MembershipPlan>('/plans', { method: 'POST', json: input }),
+  updatePlan: (id: string, input: Partial<MembershipPlanInput>) =>
+    request<MembershipPlan>(`/plans/${id}`, { method: 'PATCH', json: input }),
+  archivePlan: (id: string) =>
+    request<MembershipPlan>(`/plans/${id}/archive`, { method: 'POST' }),
+  restorePlan: (id: string) =>
+    request<MembershipPlan>(`/plans/${id}/restore`, { method: 'POST' }),
+
+  listMembers: (params: {
+    page?: number;
+    pageSize?: number;
+    q?: string;
+    status?: MemberStatus;
+    membershipPlanId?: string;
+    registeredFrom?: string;
+    registeredTo?: string;
+    expiryFrom?: string;
+    expiryTo?: string;
+  }) => request<MembersPage>(`/members${q(params)}`),
+  searchMembers: (query: string) =>
+    request<Member[]>(`/members/search${q({ q: query })}`),
+  searchBillingMembers: (query: string) =>
+    request<BillingMember[]>(`/billing/members${q({ q: query })}`),
+  createBillingMember: (input: BillingMemberInput) =>
+    request<BillingMember>('/billing/members', { method: 'POST', json: input }),
+  getMember: (id: string) => request<MemberDetail>(`/members/${id}`),
+  createMember: (input: MemberInput) =>
+    request<Member>('/members', { method: 'POST', json: input }),
+  updateMember: (id: string, input: Partial<MemberInput>) =>
+    request<Member>(`/members/${id}`, { method: 'PATCH', json: input }),
+  renewMember: (
+    id: string,
+    input: { membershipPlanId?: string; membershipStartDate?: string; membershipExpiryDate?: string; notes?: string },
+  ) => request<Member>(`/members/${id}/renew`, { method: 'POST', json: input }),
+  archiveMember: (id: string) =>
+    request<Member>(`/members/${id}/archive`, { method: 'POST' }),
+  restoreMember: (id: string) =>
+    request<Member>(`/members/${id}/restore`, { method: 'POST' }),
+
+  listCatalogue: (productsOnly = false) =>
+    request<CatalogueItem[]>(`/catalogue${q({ productsOnly: productsOnly || undefined })}`),
+  listAdminCatalogue: (query?: string, productsOnly = false) =>
+    request<CatalogueItem[]>(
+      `/catalogue${q({ includeInactive: true, productsOnly: productsOnly || undefined, q: query })}`,
+    ),
   createCatalogueItem: (input: CatalogueItemInput) =>
     request<CatalogueItem>('/catalogue', { method: 'POST', json: input }),
   updateCatalogueItem: (id: string, input: Partial<CatalogueItemInput>) =>
@@ -184,14 +288,11 @@ export const api = {
     from?: string;
     to?: string;
     status?: ReceiptStatus;
-    sheetStatus?: SheetSyncStatus;
+    paymentMethod?: PaymentMethod;
   }) => request<AdminReceiptsPage>(`/admin/receipts${q(params)}`),
   voidReceipt: (id: string, reason: string) =>
     request<Receipt>(`/receipts/${id}/void`, { method: 'POST', json: { reason } }),
   getReceipt: (id: string) => request<Receipt>(`/receipts/${id}`),
-  /** The 80 mm receipt PDF, the only receipt format. */
+  /** The thermal receipt PDF for an existing saved receipt. */
   receiptPdf: (id: string) => request<Blob>(`/receipts/${id}/pdf${q({ format: 'thermal' })}`),
-  /** Generates the 80 mm thermal PDF for an unsaved receipt without allocating an official number. */
-  draftPdf: (input: DraftPdfInput) =>
-    request<Blob>(`/receipts/preview-pdf${q({ format: 'thermal' })}`, { method: 'POST', json: input }),
 };

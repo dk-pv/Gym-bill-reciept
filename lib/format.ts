@@ -21,6 +21,9 @@ export const itemMoney = (amount: string) => (Number.isInteger(Number(amount)) ?
 export const TEMPORARY_ITEM_PREFIX = 'TEST - ';
 /** True when a catalogue item uses temporary test pricing (blocked from real saving on the server). */
 export const isTemporaryCatalogueItem = (name: string) => name.startsWith(TEMPORARY_ITEM_PREFIX);
+/** True for legacy unlinked "TEST - * Membership" / "TEST - Personal Training" rows excluded from Products. */
+export const isLegacyMembershipCatalogueItem = (name: string) =>
+  isTemporaryCatalogueItem(name) && /(membership|personal training)/i.test(name);
 /** User-facing catalogue dropdown label with the internal "TEST - " prefix stripped. */
 export const displayCatalogueName = (name: string) =>
   isTemporaryCatalogueItem(name) ? name.slice(TEMPORARY_ITEM_PREFIX.length) : name;

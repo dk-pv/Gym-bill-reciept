@@ -43,6 +43,7 @@ export function useMixcase() {
 export function BnbReceipt({ r }: { r: Receipt }) {
   const mixcase = useMixcase();
   const { issuer } = r;
+  const widthMm = r.paperWidthMm === 80 || r.paperWidthMm === 100 || r.paperWidthMm === 120 ? r.paperWidthMm : 100;
   const lines = (text: string | null) =>
     (text ?? '')
       .split('\n')
@@ -60,7 +61,7 @@ export function BnbReceipt({ r }: { r: Receipt }) {
           {fontCss(mixcase)}
         </style>
       )}
-      <article className="bnb-receipt">
+      <article className="bnb-receipt" data-width={widthMm}>
         {issuer.showLogo !== false && (issuer.logoUrl || issuer.logoSha256) && (
           <Logo sha256={issuer.logoSha256} src={issuer.logoUrl} className="logo" />
         )}
@@ -99,7 +100,11 @@ export function BnbReceipt({ r }: { r: Receipt }) {
         {/* As on the reference receipt, the receipt number is not printed (see receipt-pdf.ts). */}
         <Row left={`DATE: ${receiptDate(r.issuedAt)}`} right={`TIME: ${receiptTime(r.issuedAt)}`} />
         <Rule />
-        <p>MEMBER: {breakable(r.memberName || '-')}</p>
+        {!r.memberName?.trim() || r.memberName === '-' || r.memberName === 'Walk-in' ? (
+          <p>Customer: -</p>
+        ) : (
+          <p>MEMBER: {breakable(r.memberName)}</p>
+        )}
         <p>MEMBER ID: {breakable(r.memberCode ?? '-')}</p>
         <p>MEMBERSHIP: {breakable(r.membershipType ?? '-')}</p>
         <Rule />

@@ -3,9 +3,12 @@
 import { useEffect, useState } from 'react';
 import { api, assetUrl, errorMessage } from '@/lib/api/client';
 import type { AssetKind, CatalogueItem, GymSettings, GymSettingsInput } from '@/lib/api/types';
-import { displayCatalogueName, inr, isTemporaryCatalogueItem } from '@/lib/format';
+import { displayCatalogueName, inr, isLegacyMembershipCatalogueItem, isTemporaryCatalogueItem } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
+import { useConfirm } from './confirm-provider';
+import { CountryCodePhoneInput } from './country-code-phone-input';
 import { Icon } from './icon';
+import { useToast } from './toast-provider';
 
 const ALLOWED_FILE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_UPLOAD_BYTES = 500 * 1024;
@@ -74,6 +77,7 @@ function BusinessDetailsFormInner({
   settings: GymSettings;
   onSaved: (next: GymSettings) => void;
 }) {
+  const toast = useToast();
   const [form, setForm] = useState<GymSettingsInput>(() => settingsToInput(settings));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -93,9 +97,12 @@ function BusinessDetailsFormInner({
     try {
       const updated = await api.updateSettings(buildSettingsPayload(form));
       onSaved(updated);
-      setNotice('Business details saved.');
+      setNotice('Business details updated.');
+      toast.success('Business details updated.');
     } catch (err) {
-      setError(errorMessage(err));
+      const msg = errorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -129,7 +136,12 @@ function BusinessDetailsFormInner({
       </div>
       <div>
         <label className="label" htmlFor="biz-phone">Contact number</label>
-        <input id="biz-phone" className="input" maxLength={20} value={form.phone ?? ''} onChange={(e) => set('phone')(e.target.value)} />
+        <CountryCodePhoneInput
+          id="biz-phone"
+          value={form.phone ?? ''}
+          disabled={busy}
+          onChange={(next) => set('phone')(next)}
+        />
       </div>
       <div>
         <label className="label" htmlFor="biz-email">Email address</label>
@@ -208,6 +220,7 @@ function ReceiptDesignFormInner({
   settings: GymSettings;
   onSaved: (next: GymSettings) => void;
 }) {
+  const toast = useToast();
   const [form, setForm] = useState<GymSettingsInput>(() => settingsToInput(settings));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -228,8 +241,11 @@ function ReceiptDesignFormInner({
       const updated = await api.updateSettings(buildSettingsPayload(form));
       onSaved(updated);
       setNotice('Receipt design saved.');
+      toast.success('Receipt design saved.');
     } catch (err) {
-      setError(errorMessage(err));
+      const msg = errorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -304,6 +320,8 @@ function AssetSlot({
   currentUrl: string | null;
   onUpdated: (next: GymSettings) => void;
 }) {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [staged, setStaged] = useState<{ file: File; preview: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -337,25 +355,34 @@ function AssetSlot({
       const next = await api.getSettings();
       onUpdated(next);
       setStaged(null);
+      toast.success(`${label} updated.`);
     } catch (err) {
-      setError(errorMessage(err));
+      const msg = errorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
   }
 
   async function removeCurrent() {
-    if (!window.confirm(`Remove ${label.toLowerCase()} from new receipts?`)) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await api.removeAsset(kind);
-      onUpdated(await api.getSettings());
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+    await confirm({
+      title: `Remove ${label.toLowerCase()}?`,
+      description: `This removes the ${label.toLowerCase()} from new receipts. Existing receipts keep their original snapshot.`,
+      confirmLabel: 'Remove',
+      tone: 'danger',
+      successMessage: `${label} removed.`,
+      onConfirm: async () => {
+        setBusy(true);
+        setError(undefined);
+        try {
+          await api.removeAsset(kind);
+          onUpdated(await api.getSettings());
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
   }
 
   const shownUrl = staged ? staged.preview : currentUrl ? assetUrl(currentUrl) : null;
@@ -401,13 +428,19 @@ function AssetSlot({
 export function CatalogueManager({
   onChanged,
   gstEnabled = false,
+  productsOnly = false,
 }: {
   onChanged?: () => void;
   gstEnabled?: boolean;
+  productsOnly?: boolean;
 }) {
+  const toast = useToast();
   const [search, setSearch] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
-  const items = useApi(() => api.listAdminCatalogue(search.trim() || undefined), `admin-cat:${search}:${reloadKey}`);
+  const items = useApi(
+    () => api.listAdminCatalogue(search.trim() || undefined, productsOnly),
+    `admin-cat:${productsOnly}:${search}:${reloadKey}`,
+  );
   const [editing, setEditing] = useState<CatalogueItem | null>(null);
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
@@ -448,14 +481,18 @@ export function CatalogueManager({
       };
       if (editing) {
         await api.updateCatalogueItem(editing.id, payload);
+        toast.success('Catalogue item updated.');
       } else {
         await api.createCatalogueItem(payload);
+        toast.success('Catalogue item added.');
       }
       startNew();
       setReloadKey((n) => n + 1);
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err));
+      const msg = errorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -466,19 +503,26 @@ export function CatalogueManager({
     setError(undefined);
     try {
       await api.updateCatalogueItem(item.id, { active: !item.active });
+      toast.info(item.active ? 'Catalogue item deactivated.' : 'Catalogue item activated.');
       setReloadKey((n) => n + 1);
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err));
+      const msg = errorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
   }
 
+  const visibleItems = (items.data ?? []).filter(
+    (item) => !productsOnly || (!item.membershipPlan && !isLegacyMembershipCatalogueItem(item.name)),
+  );
+
   return (
     <div className="space-y-4">
       <div
-        className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-12"
+        className="grid gap-3 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/70 p-3 sm:grid-cols-12"
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
@@ -487,12 +531,14 @@ export function CatalogueManager({
         }}
       >
         <div className="sm:col-span-5">
-          <label className="label" htmlFor="cat-name">{editing ? 'Edit item name' : 'New item name'}</label>
+          <label className="label" htmlFor="cat-name">
+            {editing ? 'Edit name' : productsOnly ? 'New product name' : 'New item name'}
+          </label>
           <input id="cat-name" className="input" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="sm:col-span-3">
           <label className="label" htmlFor="cat-price">Price (₹)</label>
-          <input id="cat-price" className="input" inputMode="decimal" placeholder="1500" value={price} onChange={(e) => setPrice(e.target.value)} />
+          <input id="cat-price" className="input" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
         </div>
         {gstEnabled && (
           <>
@@ -509,7 +555,7 @@ export function CatalogueManager({
         <div className="flex items-end gap-2 sm:col-span-4">
           <button type="button" className="btn-primary" disabled={busy} onClick={() => void saveItem()}>
             <Icon name={editing ? 'save' : 'plus'} />
-            {editing ? 'Update' : 'Add item'}
+            {editing ? 'Update' : productsOnly ? 'Add product' : 'Add item'}
           </button>
           {editing && (
             <button type="button" className="btn" disabled={busy} onClick={startNew}>
@@ -521,11 +567,11 @@ export function CatalogueManager({
       </div>
 
       <div className="relative">
-        <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
+        <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#887E63]" />
         <input
           className="input pl-9"
-          placeholder="Search catalogue…"
-          aria-label="Search catalogue"
+          placeholder={productsOnly ? 'Search products…' : 'Search catalogue…'}
+          aria-label={productsOnly ? 'Search products' : 'Search catalogue'}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -534,33 +580,40 @@ export function CatalogueManager({
       {items.error ? (
         <p className="alert" role="alert">{items.error}</p>
       ) : !items.data ? (
-        <p className="text-sm text-slate-500">Loading…</p>
-      ) : items.data.length === 0 ? (
-        <p className="rounded-lg border border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
-          {search.trim() ? 'No matching items found.' : 'No catalogue items yet.'}
+        <p className="text-sm text-[#6E654E]">Loading…</p>
+      ) : visibleItems.length === 0 ? (
+        <p className="rounded-lg border border-[#DDD6C5] px-4 py-6 text-center text-sm text-[#6E654E]">
+          {search.trim()
+            ? 'No matching items found.'
+            : productsOnly
+              ? 'No products yet.'
+              : 'No catalogue items yet.'}
         </p>
       ) : (
-        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-          {items.data.map((item) => (
+        <ul className="divide-y divide-[#EEE9DC] rounded-lg border border-[#DDD6C5]">
+          {visibleItems.map((item) => (
             <li key={item.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
               <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-[#302B27]">
                   <span>{displayCatalogueName(item.name)}</span>
+                  {item.membershipPlan && !productsOnly && (
+                    <span className="chip bg-[#E2DCC7] text-[#51463F]">Plan</span>
+                  )}
                   {isTemporaryCatalogueItem(item.name) && (
                     <span className="chip bg-amber-100 text-amber-900">Test</span>
                   )}
                   {!item.active && (
-                    <span className="chip bg-slate-100 text-slate-600">Inactive</span>
+                    <span className="chip bg-[#F1F0E9] text-[#6E654E]">Inactive</span>
                   )}
                 </p>
-                <p className="text-xs text-slate-500">{inr(item.price)}</p>
+                <p className="text-xs text-[#6E654E]">{inr(item.price)}</p>
               </div>
-              <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => startEdit(item)}>
+              <button type="button" className="btn min-h-9 px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => startEdit(item)}>
                 Edit
               </button>
               <button
                 type="button"
-                className="btn px-2.5 py-1.5 text-xs"
+                className="btn min-h-9 px-2.5 py-1.5 text-xs"
                 disabled={busy}
                 onClick={() => toggleActive(item)}
               >

@@ -4,28 +4,39 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { BnbReceipt } from '@/components/bnb-receipt';
+import { useConfirm } from '@/components/confirm-provider';
 import { Icon } from '@/components/icon';
 import { ReceiptActions } from '@/components/receipt-actions';
-import { SheetBadge, SheetSyncLine } from '@/components/sheets-status';
-import { api, errorMessage } from '@/lib/api/client';
-import type { ReceiptStatus, ReceiptSummary, SheetSyncStatus } from '@/lib/api/types';
+import { ListSkeleton } from '@/components/skeletons';
+import { api } from '@/lib/api/client';
+import type { PaymentMethod, ReceiptStatus, ReceiptSummary } from '@/lib/api/types';
 import { inr, receiptDate, receiptTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 
-export default function SavedReceiptsPage() {
+const PAYMENT_LABEL: Record<string, string> = {
+  CASH: 'Cash',
+  CARD: 'Card',
+  UPI: 'UPI',
+  BANK_TRANSFER: 'Bank Transfer',
+};
+
+export default function AllReceiptsPage() {
   const { admin, loading: authLoading, openLogin } = useAuth();
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') ?? '' : '',
+  );
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | ''>('');
   const [status, setStatus] = useState<ReceiptStatus | ''>('');
-  const [sheetStatus, setSheetStatus] = useState<SheetSyncStatus | ''>('');
   const [page, setPage] = useState(1);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const debouncedQ = useDebounced(q.trim(), 250);
   const queryKey = admin
-    ? JSON.stringify({ q: debouncedQ, from, to, status, sheetStatus, page, refreshKey })
+    ? JSON.stringify({ q: debouncedQ, from, to, paymentMethod, status, page, refreshKey })
     : '';
   const list = useApi(
     () =>
@@ -36,20 +47,20 @@ export default function SavedReceiptsPage() {
             q: debouncedQ || undefined,
             from: from || undefined,
             to: to || undefined,
+            paymentMethod: paymentMethod || undefined,
             status: status || undefined,
-            sheetStatus: sheetStatus || undefined,
           })
         : Promise.resolve(null),
     queryKey,
   );
 
-  if (authLoading) return <p className="text-sm text-slate-500">Loading…</p>;
+  if (authLoading) return <ListSkeleton />;
 
   if (!admin) {
     return (
       <div className="card mx-auto max-w-md space-y-3 py-8 text-center">
-        <h1 className="text-lg font-semibold">Saved Receipts</h1>
-        <p className="text-sm text-slate-600">Admin login required.</p>
+        <h1 className="text-lg font-semibold text-[#302B27]">All Receipts</h1>
+        <p className="text-sm text-[#6E654E]">Admin login required.</p>
         <button type="button" className="btn-primary" onClick={openLogin}>
           <Icon name="login" />
           Admin Login
@@ -58,30 +69,34 @@ export default function SavedReceiptsPage() {
     );
   }
 
-  const hasFilters = !!(q || from || to || status || sheetStatus);
+  const hasFilters = !!(q || from || to || paymentMethod || status);
   const clearFilters = () => {
     setQ('');
     setFrom('');
     setTo('');
+    setPaymentMethod('');
     setStatus('');
-    setSheetStatus('');
     setPage(1);
   };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Saved Receipts</h1>
-        <Link href="/" className="btn">
-          New receipt
+        <div>
+          <h1 className="text-xl font-semibold text-[#302B27]">All Receipts</h1>
+          <p className="text-xs text-[#6E654E]">Dates and timestamps are displayed in Asia/Kolkata (IST).</p>
+        </div>
+        <Link href="/" className="btn-primary w-full sm:w-auto">
+          <Icon name="plus" />
+          Create Receipt
         </Link>
       </div>
 
-      <div className="card grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+      <div className="card grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
         <div className="sm:col-span-2">
           <label className="label" htmlFor="sr-search">Search</label>
           <div className="relative">
-            <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
+            <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#887E63]" />
             <input
               id="sr-search"
               className="input pl-9"
@@ -121,6 +136,23 @@ export default function SavedReceiptsPage() {
           />
         </div>
         <div>
+          <label className="label" htmlFor="sr-pay">Payment method</label>
+          <select
+            id="sr-pay"
+            className="input"
+            value={paymentMethod}
+            onChange={(e) => {
+              setPaymentMethod(e.target.value as PaymentMethod | '');
+              setPage(1);
+            }}
+          >
+            <option value="">All</option>
+            <option value="CASH">Cash</option>
+            <option value="CARD">Card</option>
+            <option value="UPI">UPI</option>
+          </select>
+        </div>
+        <div>
           <label className="label" htmlFor="sr-status">Status</label>
           <select
             id="sr-status"
@@ -136,25 +168,8 @@ export default function SavedReceiptsPage() {
             <option value="VOID">Void</option>
           </select>
         </div>
-        <div>
-          <label className="label" htmlFor="sr-sheet">Google Sheets</label>
-          <select
-            id="sr-sheet"
-            className="input"
-            value={sheetStatus}
-            onChange={(e) => {
-              setSheetStatus(e.target.value as SheetSyncStatus | '');
-              setPage(1);
-            }}
-          >
-            <option value="">All</option>
-            <option value="SYNCED">Synced</option>
-            <option value="PENDING">Pending</option>
-            <option value="FAILED">Failed</option>
-          </select>
-        </div>
         {hasFilters && (
-          <div className="flex justify-end sm:col-span-2 lg:col-span-6">
+          <div className="flex justify-end sm:col-span-2 md:col-span-3 lg:col-span-6">
             <button type="button" className="btn px-2.5 py-1.5 text-xs" onClick={clearFilters}>
               Clear filters
             </button>
@@ -170,9 +185,9 @@ export default function SavedReceiptsPage() {
           </button>
         </div>
       ) : !list.data ? (
-        <p className="text-sm text-slate-500">Loading…</p>
+        <ListSkeleton />
       ) : list.data.data.length === 0 ? (
-        <div className="card space-y-2 py-8 text-center text-sm text-slate-500">
+        <div className="card space-y-2 py-8 text-center text-sm text-[#6E654E]">
           <p>{hasFilters ? 'No matching receipts found.' : 'No receipts yet.'}</p>
           {hasFilters && (
             <button type="button" className="btn px-3 py-1.5 text-xs" onClick={clearFilters}>
@@ -182,19 +197,86 @@ export default function SavedReceiptsPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="card overflow-hidden p-0">
-            <ul className="divide-y divide-slate-100">
-              {list.data.data.map((r) => (
-                <SavedReceiptRow
-                  key={r.id}
-                  r={r}
-                  onChanged={() => setRefreshKey((n) => n + 1)}
-                />
-              ))}
-            </ul>
+          {/* Desktop & Tablet table */}
+          <div className="card hidden overflow-hidden p-0 md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#DDD6C5] bg-[#E2DCC7]/40 text-xs font-semibold text-[#51463F]">
+                    <th className="px-4 py-3">Receipt No.</th>
+                    <th className="px-4 py-3">Customer</th>
+                    <th className="px-4 py-3">Amount</th>
+                    <th className="px-4 py-3">Payment</th>
+                    <th className="px-4 py-3">Created by</th>
+                    <th className="px-4 py-3">Created date</th>
+                    <th className="px-4 py-3">Created time</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EEE9DC]">
+                  {list.data.data.map((r) => {
+                    const isOpen = expandedId === r.id;
+                    return (
+                      <ReceiptTableRows
+                        key={r.id}
+                        r={r}
+                        isOpen={isOpen}
+                        onToggle={() => setExpandedId(isOpen ? null : r.id)}
+                        onChanged={() => setRefreshKey((n) => n + 1)}
+                      />
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+          {/* Mobile card list */}
+          <div className="space-y-3 md:hidden">
+            {list.data.data.map((r) => (
+              <div key={r.id} className="card overflow-hidden p-0">
+                <details
+                  className="group"
+                  onToggle={(e) => setExpandedId(e.currentTarget.open ? r.id : null)}
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 hover:bg-[#F7F5EE] [&::-webkit-details-marker]:hidden">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-[#302B27]">{r.receiptNumber}</span>
+                        <span
+                          className={`chip ${
+                            r.status === 'VOID' ? 'bg-red-100 text-red-800' : 'bg-[#E2DCC7] text-[#51463F]'
+                          }`}
+                        >
+                          {r.status === 'VOID' ? 'Void' : 'Issued'}
+                        </span>
+                      </div>
+                      <p className="truncate text-sm font-medium text-[#302B27]">
+                        {r.memberName && r.memberName !== 'Walk-in' ? r.memberName : '-'}
+                        {r.memberCode ? ` · ${r.memberCode}` : ''}
+                      </p>
+                      <p className="text-xs text-[#6E654E]">
+                        {PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod} · {r.createdByUsername || 'Front desk'}
+                      </p>
+                      <p className="text-xs text-[#6E654E]">
+                        {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold tabular-nums text-[#302B27]">{inr(r.total)}</span>
+                      <Icon name="chevron" className="size-4 text-[#887E63] transition-transform group-open:rotate-180" />
+                    </div>
+                  </summary>
+                  {expandedId === r.id && (
+                    <SavedReceiptDetail id={r.id} onChanged={() => setRefreshKey((n) => n + 1)} />
+                  )}
+                </details>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[#6E654E]">
             <span>
               Page {list.data.page} of {list.data.totalPages} · {list.data.total} receipt(s)
             </span>
@@ -223,73 +305,115 @@ export default function SavedReceiptsPage() {
   );
 }
 
-function SavedReceiptRow({ r, onChanged }: { r: ReceiptSummary; onChanged: () => void }) {
-  const [open, setOpen] = useState(false);
+function ReceiptTableRows({
+  r,
+  isOpen,
+  onToggle,
+  onChanged,
+}: {
+  r: ReceiptSummary;
+  isOpen: boolean;
+  onToggle: () => void;
+  onChanged: () => void;
+}) {
   return (
-    <li>
-      <details className="group" onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 px-4 py-3 hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-              <span>{r.receiptNumber}</span>
-              {r.status === 'VOID' ? (
-                <span className="chip bg-red-100 text-red-800">Void</span>
-              ) : (
-                <span className="chip bg-emerald-100 text-emerald-800">Issued</span>
-              )}
-              <SheetBadge status={r.sheetStatus} />
-            </div>
-            <p className="truncate text-xs text-slate-500">
-              {r.memberName}
-              {r.memberCode ? ` · ${r.memberCode}` : ''}
-              {' · '}
-              {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}
-            </p>
-          </div>
-          <span className="text-sm font-semibold tabular-nums">{inr(r.total)}</span>
-          <Icon name="chevron" className="size-4 text-slate-400 transition-transform group-open:rotate-180" />
-        </summary>
-        {open && <SavedReceiptDetail id={r.id} onChanged={onChanged} />}
-      </details>
-    </li>
+    <>
+      <tr className="hover:bg-[#F7F5EE]">
+        <td className="px-4 py-3 font-mono text-xs font-semibold text-[#302B27]">{r.receiptNumber}</td>
+        <td className="px-4 py-3 font-medium text-[#302B27]">
+          {r.memberName && r.memberName !== 'Walk-in' ? r.memberName : '-'}
+          {r.memberCode && <span className="ml-1.5 text-xs font-normal text-[#6E654E]">({r.memberCode})</span>}
+        </td>
+        <td className="px-4 py-3 font-semibold tabular-nums text-[#302B27]">{inr(r.total)}</td>
+        <td className="px-4 py-3 text-xs text-[#51463F]">{PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod}</td>
+        <td className="px-4 py-3 text-xs text-[#51463F]">{r.createdByUsername || 'Front desk'}</td>
+        <td className="px-4 py-3 text-xs text-[#6E654E]">{receiptDate(r.issuedAt)}</td>
+        <td className="px-4 py-3 text-xs text-[#6E654E]">{receiptTime(r.issuedAt)}</td>
+        <td className="px-4 py-3">
+          <span
+            className={`chip ${
+              r.status === 'VOID' ? 'bg-red-100 text-red-800' : 'bg-[#E2DCC7] text-[#51463F]'
+            }`}
+          >
+            {r.status === 'VOID' ? 'Void' : 'Issued'}
+          </span>
+        </td>
+        <td className="px-4 py-3 text-right">
+          <button
+            type="button"
+            className="btn min-h-8 px-2.5 py-1 text-xs"
+            aria-expanded={isOpen}
+            onClick={onToggle}
+          >
+            {isOpen ? 'Hide' : 'View'}
+          </button>
+        </td>
+      </tr>
+      {isOpen && (
+        <tr>
+          <td colSpan={9} className="p-0">
+            <SavedReceiptDetail id={r.id} onChanged={onChanged} />
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
 function SavedReceiptDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
+  const confirm = useConfirm();
   const [reloadKey, setReloadKey] = useState(0);
   const detail = useApi(() => api.getReceipt(id), `admin-receipt:${id}:${reloadKey}`);
   const [voiding, setVoiding] = useState(false);
   const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  if (detail.error) return <p className="alert mx-4 mb-4" role="alert">{detail.error}</p>;
+  if (detail.error) return <p className="alert m-4" role="alert">{detail.error}</p>;
   const r = detail.data;
-  if (!r) return <p className="px-4 pb-4 text-sm text-slate-500">Loading…</p>;
+  if (!r) return <p className="px-4 py-4 text-sm text-[#6E654E]">Loading receipt details…</p>;
 
   async function submitVoid(e: React.FormEvent) {
     e.preventDefault();
     if (reason.trim().length < 3) return setError('Enter a reason (at least 3 characters).');
-    if (!window.confirm(`Void receipt ${r!.receiptNumber}? This cannot be undone.`)) return;
-    setBusy(true);
     setError(undefined);
-    try {
-      await api.voidReceipt(r!.id, reason.trim());
-      setVoiding(false);
-      setReason('');
-      setReloadKey((n) => n + 1);
-      onChanged();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+    await confirm({
+      title: `Void receipt ${r!.receiptNumber}?`,
+      description: 'This permanently marks the receipt as VOID for audit records. It cannot be undone.',
+      confirmLabel: 'Void receipt',
+      tone: 'danger',
+      successMessage: `Receipt ${r!.receiptNumber} voided.`,
+      onConfirm: async () => {
+        await api.voidReceipt(r!.id, reason.trim());
+        setVoiding(false);
+        setReason('');
+        setReloadKey((n) => n + 1);
+        onChanged();
+      },
+    });
   }
 
   return (
-    <div className="grid gap-4 border-t border-slate-100 bg-slate-50/50 p-4 lg:grid-cols-[minmax(0,1fr)_auto]">
-      <div className="space-y-3">
-        <SheetSyncLine id={r.id} />
+    <div className="grid gap-4 border-t border-[#DDD6C5] bg-[#F1F0E9]/60 p-4 lg:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="space-y-4">
+        <div className="grid gap-2 rounded-lg border border-[#DDD6C5] bg-white p-3 text-xs sm:grid-cols-2">
+          <div>
+            <span className="text-[#6E654E]">Created by:</span>{' '}
+            <strong className="text-[#302B27]">{r.createdByUsername || 'Front desk'}</strong>
+          </div>
+          <div>
+            <span className="text-[#6E654E]">Saved (IST):</span>{' '}
+            <strong className="text-[#302B27]">{receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}</strong>
+          </div>
+          <div>
+            <span className="text-[#6E654E]">Payment:</span>{' '}
+            <strong className="text-[#302B27]">{PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod}</strong>
+          </div>
+          <div>
+            <span className="text-[#6E654E]">Paper width:</span>{' '}
+            <strong className="text-[#302B27]">{r.paperWidthMm ?? 100} mm</strong>
+          </div>
+        </div>
+
         <ReceiptActions r={r}>
           {!r.reissuedAs && (
             <Link className="btn" href={`/?reissue=${r.id}`}>
@@ -308,7 +432,7 @@ function SavedReceiptDetail({ id, onChanged }: { id: string; onChanged: () => vo
         </ReceiptActions>
 
         {r.reissuedAs && (
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-[#51463F]">
             Replaced by <strong>{r.reissuedAs.receiptNumber}</strong>.
           </p>
         )}
@@ -329,20 +453,20 @@ function SavedReceiptDetail({ id, onChanged }: { id: string; onChanged: () => vo
               onChange={(e) => setReason(e.target.value)}
             />
             {error && <p className="alert" role="alert">{error}</p>}
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn" disabled={busy} onClick={() => setVoiding(false)}>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" className="btn w-full sm:w-auto" onClick={() => setVoiding(false)}>
                 Cancel
               </button>
-              <button type="submit" className="btn-primary bg-red-700 border-red-700 hover:bg-red-800" disabled={busy}>
-                {busy ? 'Voiding…' : 'Confirm void'}
+              <button type="submit" className="btn w-full border-red-700 bg-red-700 text-white hover:bg-red-800 sm:w-auto">
+                Continue
               </button>
             </div>
           </form>
         )}
       </div>
 
-      <div className="preview-stage overflow-x-auto rounded-xl border border-stone-200 bg-stage p-3">
-        <div className="receipt-sheet mx-auto w-fit">
+      <div className="preview-stage overflow-x-auto rounded-xl border border-[#DDD6C5] bg-stage p-3">
+        <div className="receipt-sheet mx-auto w-fit" data-width={r.paperWidthMm ?? 100}>
           <BnbReceipt r={r} />
         </div>
       </div>

@@ -1,19 +1,54 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useAuth } from '@/components/auth-provider';
 import { BusinessDetailsForm, CatalogueManager, ReceiptDesignForm } from '@/components/admin-forms';
+import { PaperSettingsForm } from '@/components/admin-plan-member-forms';
 import { BnbReceipt, useMixcase } from '@/components/bnb-receipt';
+import { useConfirm } from '@/components/confirm-provider';
 import { Icon, type IconName } from '@/components/icon';
+import { MemberDetailsFields } from '@/components/member-selector';
 import { ReceiptActions } from '@/components/receipt-actions';
-import { SheetBadge, SheetSyncLine } from '@/components/sheets-status';
+import { ReceiptMakerSkeleton } from '@/components/skeletons';
+
+const BillingMemberModal = dynamic(
+  () => import('@/components/member-form-modal').then((m) => m.BillingMemberModal),
+  { ssr: false },
+);
+import { useToast } from '@/components/toast-provider';
 import { ApiError, api, errorMessage } from '@/lib/api/client';
-import type { ActivePaymentMethod, CardType, CatalogueItem, DraftPdfInput, GymSettings, Issuer, Quote, Receipt, ReceiptInput, ReceiptSummary, SheetStatus } from '@/lib/api/types';
+import type {
+  ActivePaymentMethod,
+  BillingMember,
+  CardType,
+  CatalogueItem,
+  GymSettings,
+  Issuer,
+  Member,
+  MembershipPlan,
+  Quote,
+  Receipt,
+  ReceiptInput,
+  ReceiptLineInput,
+  ReceiptSummary,
+} from '@/lib/api/types';
 import { CARD_TYPES, PAYMENT_METHODS } from '@/lib/api/types';
-import { cardLastFourProblem, displayCatalogueName, inr, receiptDate, receiptDay, receiptTime, upiIdProblem } from '@/lib/format';
+import { validateInternationalPhone } from '@/lib/countries';
+import {
+  cardLastFourProblem,
+  displayCatalogueName,
+  inr,
+  isLegacyMembershipCatalogueItem,
+  receiptDate,
+  receiptDay,
+  receiptTime,
+  upiIdProblem,
+} from '@/lib/format';
+import { addPlanDuration, todayIst } from '@/lib/membership';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 
@@ -21,12 +56,21 @@ const MONEY = /^\d{1,10}(\.\d{1,2})?$/;
 const optional = (s: string) => s.trim() || undefined;
 const money = (s: string) => (MONEY.test(s) ? s : undefined);
 
+interface FormLine {
+  catalogueItemId: string;
+  quantity: number;
+  unitPrice?: string;
+}
+
 interface Form {
-  memberName: string;
+  memberId: string;
   memberCode: string;
-  membershipType: string;
+  memberName: string;
+  memberPhone: string;
+  membershipPlanId: string;
+  membershipStart: string;
   membershipEnd: string;
-  lines: { catalogueItemId: string; quantity: number }[];
+  lines: FormLine[];
   discount: string;
   paymentMethod: ActivePaymentMethod;
   amountReceived: string;
@@ -34,14 +78,16 @@ interface Form {
   cardLastFour: string;
   upiId: string;
   showPaymentDetails: boolean;
-  /** Why a saved receipt is being corrected (reissue only). */
   reason: string;
 }
 
 const EMPTY: Form = {
-  memberName: '',
+  memberId: '',
   memberCode: '',
-  membershipType: '',
+  memberName: '',
+  memberPhone: '',
+  membershipPlanId: '',
+  membershipStart: '',
   membershipEnd: '',
   lines: [],
   discount: '',
@@ -54,21 +100,96 @@ const EMPTY: Form = {
   reason: '',
 };
 
-const fromReceipt = (r: Receipt): Form => ({
-  ...EMPTY,
-  memberName: r.memberName,
-  memberCode: r.memberCode ?? '',
-  membershipType: r.membershipType ?? '',
-  membershipEnd: r.membershipEnd?.slice(0, 10) ?? '',
-  lines: r.items.map((i) => ({ catalogueItemId: i.catalogueItemId, quantity: i.quantity })),
-  discount: r.discount === '0' ? '' : r.discount,
-  paymentMethod: r.paymentMethod === 'BANK_TRANSFER' ? 'CASH' : r.paymentMethod,
-  amountReceived: r.paymentMethod === 'CASH' ? r.amountReceived : '',
-  cardType: r.cardType ?? '',
-  cardLastFour: r.cardLastFour ?? '',
-  upiId: r.upiId ?? '',
-  showPaymentDetails: r.showPaymentDetails ?? true,
-});
+const isPersonalTraining = (name: string) => name.toLowerCase().includes('personal training');
+
+function variableFeeErrorMessage(name: string): string {
+  return isPersonalTraining(name) ? 'Enter the Personal Training fee.' : `Enter the ${name} fee.`;
+}
+
+function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
+  const fixedPlanIds = new Set(plans.filter((p) => p.pricingType === 'FIXED').map((p) => p.id));
+  const variableCatIds = new Set(plans.filter((p) => p.pricingType === 'VARIABLE').map((p) => p.catalogueItemId));
+  const primaryPlanId =
+    r.membershipPlanId && fixedPlanIds.has(r.membershipPlanId) ? r.membershipPlanId : '';
+  return {
+    ...EMPTY,
+    memberId: r.memberId ?? '',
+    memberCode: r.memberCode ?? '',
+    memberName: r.memberName === 'Walk-in' || r.memberName === '-' ? '' : r.memberName,
+    memberPhone: r.memberPhone ?? '',
+    membershipPlanId: primaryPlanId,
+    membershipStart: r.membershipStart?.slice(0, 10) ?? '',
+    membershipEnd: r.membershipEnd?.slice(0, 10) ?? '',
+    lines: r.items.map((i) => ({
+      catalogueItemId: i.catalogueItemId,
+      quantity: variableCatIds.has(i.catalogueItemId) || isPersonalTraining(i.name) ? 1 : i.quantity,
+      unitPrice: i.unitPrice,
+    })),
+    discount: r.discount === '0' ? '' : r.discount,
+    paymentMethod: r.paymentMethod === 'BANK_TRANSFER' ? 'CASH' : r.paymentMethod,
+    amountReceived: r.paymentMethod === 'CASH' ? r.amountReceived : '',
+    cardType: r.cardType ?? '',
+    cardLastFour: r.cardLastFour ?? '',
+    upiId: r.upiId ?? '',
+    showPaymentDetails: r.showPaymentDetails ?? true,
+  };
+}
+
+function formWithMember(
+  base: Form,
+  m: BillingMember,
+  catalogue: CatalogueItem[],
+  plans: MembershipPlan[],
+): Form {
+  const byCatId = new Map(catalogue.map((c) => [c.id, c]));
+  const plan = m.membershipPlanId ? plans.find((p) => p.id === m.membershipPlanId) : undefined;
+  const start = m.membershipStartDate?.slice(0, 10) || (plan ? todayIst() : base.membershipStart);
+  const end =
+    m.membershipExpiryDate?.slice(0, 10) ||
+    (plan && start ? addPlanDuration(start, plan.durationValue, plan.durationUnit) : base.membershipEnd);
+
+  let lines = base.lines;
+  const fixedPlanIds = new Set(plans.filter((p) => p.pricingType === 'FIXED').map((p) => p.id));
+  const prevFixedPlan = plans.find((p) => p.id === base.membershipPlanId);
+  let nextMembershipPlanId = base.membershipPlanId;
+
+  if (plan && byCatId.has(plan.catalogueItemId)) {
+    if (plan.pricingType === 'FIXED') {
+      const withoutPrev = prevFixedPlan && prevFixedPlan.catalogueItemId !== plan.catalogueItemId
+        ? lines.filter((l) => l.catalogueItemId !== prevFixedPlan.catalogueItemId)
+        : lines;
+      const already = withoutPrev.some((l) => l.catalogueItemId === plan.catalogueItemId);
+      lines = already
+        ? withoutPrev
+        : [{ catalogueItemId: plan.catalogueItemId, quantity: 1 }, ...withoutPrev];
+      nextMembershipPlanId = fixedPlanIds.has(plan.id) ? plan.id : base.membershipPlanId;
+    } else {
+      const already = lines.some((l) => l.catalogueItemId === plan.catalogueItemId);
+      lines = already
+        ? lines
+        : [
+            ...lines,
+            {
+              catalogueItemId: plan.catalogueItemId,
+              quantity: 1,
+              unitPrice: Number(plan.price) > 0 ? plan.price : '',
+            },
+          ];
+    }
+  }
+
+  return {
+    ...base,
+    memberId: m.id,
+    memberCode: m.memberCode,
+    memberName: m.name,
+    memberPhone: m.mobile ?? '',
+    membershipPlanId: nextMembershipPlanId,
+    membershipStart: start,
+    membershipEnd: end,
+    lines,
+  };
+}
 
 const issuerOf = ({
   businessName,
@@ -118,54 +239,80 @@ const issuerOf = ({
   receiptFooter,
 });
 
-/** Loads what the editor needs. `?reissue=<id>` corrects a saved receipt (void and replace). */
+function toBillingMember(m: Member): BillingMember {
+  return {
+    id: m.id,
+    memberCode: m.memberCode,
+    name: m.name,
+    mobile: m.mobile,
+    membershipPlanId: m.membershipPlanId,
+    membershipPlanName: m.membershipPlanName,
+    membershipStartDate: m.membershipStartDate,
+    membershipExpiryDate: m.membershipExpiryDate,
+    status: m.status,
+  };
+}
+
 export default function ReceiptMaker() {
+  const { admin } = useAuth();
   const router = useRouter();
-  const reissueId = useSearchParams().get('reissue');
+  const searchParams = useSearchParams();
+  const reissueId = searchParams.get('reissue');
+  const memberIdParam = searchParams.get('memberId');
   const [run, setRun] = useState(0);
   const catalogue = useApi(() => api.listCatalogue(), 'catalogue');
+  const plans = useApi(() => api.listPlans(), 'plans');
   const settings = useApi(() => api.getSettings(), 'settings');
   const original = useApi<Receipt | null>(
     () => (reissueId ? api.getReceipt(reissueId) : Promise.resolve(null)),
     `original:${reissueId}`,
   );
+  const prefillMember = useApi<Member | null>(
+    () => (admin && memberIdParam && !reissueId ? api.getMember(memberIdParam) : Promise.resolve(null)),
+    admin && memberIdParam && !reissueId ? `prefill-member:${memberIdParam}` : '',
+  );
 
-  const error = catalogue.error ?? settings.error ?? original.error;
+  const error = catalogue.error ?? plans.error ?? settings.error ?? original.error;
   if (error) {
-    // The form stays closed until the items and header load: nothing can be saved meanwhile.
     return (
       <div className="alert space-y-2" role="alert">
         <p>{error}</p>
         <button
           type="button"
           className="btn"
-          onClick={() => [catalogue, settings, original].forEach((r) => r.reload())}
+          onClick={() => [catalogue, plans, settings, original].forEach((r) => r.reload())}
         >
           Try again
         </button>
       </div>
     );
   }
-  if (!catalogue.data || !settings.data || original.loading) return <p className="text-sm text-slate-500">Loading…</p>;
+  if (!catalogue.data || !plans.data || !settings.data || original.loading || prefillMember.loading) {
+    return <ReceiptMakerSkeleton />;
+  }
   if (!catalogue.data.length) {
     return <p className="notice">No items available.</p>;
   }
   return (
     <Editor
-      key={`${reissueId}:${run}`}
+      key={`${reissueId}:${memberIdParam}:${prefillMember.data?.id ?? ''}:${run}`}
       catalogue={catalogue.data}
+      plans={plans.data}
       settings={settings.data}
       issuer={issuerOf(settings.data)}
       gstEnabled={settings.data.gstEnabled}
       original={original.data ?? null}
-      onPricesChanged={catalogue.reload}
+      initialMember={prefillMember.data ? toBillingMember(prefillMember.data) : null}
+      onPricesChanged={() => {
+        catalogue.reload();
+        plans.reload();
+      }}
       onSettingsChanged={settings.reload}
-      onReset={() => (reissueId ? router.replace('/') : setRun((n) => n + 1))}
+      onReset={() => (reissueId || memberIdParam ? router.replace('/') : setRun((n) => n + 1))}
     />
   );
 }
 
-/** The current time, for the draft receipt's date and time (to the second, as printed). */
 function useNow() {
   const [now, setNow] = useState(() => new Date().toISOString());
   useEffect(() => {
@@ -177,38 +324,57 @@ function useNow() {
 
 function Editor({
   catalogue,
+  plans,
   settings,
   issuer,
   gstEnabled,
   original,
+  initialMember,
   onPricesChanged,
   onSettingsChanged,
   onReset,
 }: {
   catalogue: CatalogueItem[];
+  plans: MembershipPlan[];
   settings: GymSettings;
   issuer: Issuer;
   gstEnabled: boolean;
   original: Receipt | null;
-  /** The server quoted a price the loaded catalogue does not show: load it again. */
+  initialMember: BillingMember | null;
   onPricesChanged: () => void;
   onSettingsChanged: () => void;
   onReset: () => void;
 }) {
   const { admin } = useAuth();
-  const [manageCatalogue, setManageCatalogue] = useState(false);
+  const toast = useToast();
+  const askConfirm = useConfirm();
+  const [manageProducts, setManageProducts] = useState(false);
+  const [createMemberOpen, setCreateMemberOpen] = useState(false);
+  const [servicesOpen, setServicesOpen] = useState(false);
+  const [productsOpen, setProductsOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+
   const byId = new Map(catalogue.map((i) => [i.id, i]));
-  const initial = original ? fromReceipt(original) : EMPTY;
+  const fixedPlans = plans.filter((p) => p.pricingType === 'FIXED');
+  const variablePlans = plans.filter((p) => p.pricingType === 'VARIABLE');
+  const allPlanCatIds = new Set(plans.map((p) => p.catalogueItemId));
+  const standaloneProducts = catalogue.filter(
+    (i) => !i.membershipPlan && !isLegacyMembershipCatalogueItem(i.name),
+  );
+
+  const initial = original
+    ? fromReceipt(original, plans)
+    : initialMember
+      ? formWithMember(EMPTY, initialMember, catalogue, plans)
+      : EMPTY;
+
+  const [selectedMember, setSelectedMember] = useState<BillingMember | null>(initialMember);
   const [form, setForm] = useState(initial);
   const [saved, setSaved] = useState<Receipt | null>(null);
-  const [sheetStatus, setSheetStatus] = useState<SheetStatus | null | undefined>();
-  /** The server quote the user is asked to confirm, and why it differs from the preview, if it does. */
   const [confirm, setConfirm] = useState<{ quote: Quote; note?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  /** Phones show the editor or the preview (with the buttons), not both. */
   const [view, setView] = useState<'edit' | 'preview'>('edit');
-  // One idempotency key per distinct submission: retrying reuses it, so a receipt is saved once.
   const attempt = useRef<{ payload: string; key: string } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -218,7 +384,9 @@ function Editor({
 
   const set = <K extends keyof Form>(field: K) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [field]: e.target.value }));
-  const setLines = (update: (lines: Form['lines']) => Form['lines']) => setForm((f) => ({ ...f, lines: update(f.lines) }));
+  const setLines = (update: (lines: Form['lines']) => Form['lines']) =>
+    setForm((f) => ({ ...f, lines: update(f.lines) }));
+
   const cash = form.paymentMethod === 'CASH';
   const card = form.paymentMethod === 'CARD';
   const upi = form.paymentMethod === 'UPI';
@@ -233,13 +401,73 @@ function Editor({
     }));
   }
 
-  // Totals always come from the server (prices live in the database); the preview follows each edit.
+  const selectedFixedPlan = fixedPlans.find((p) => p.id === form.membershipPlanId) ?? null;
+  const fixedPlanLine = selectedFixedPlan
+    ? form.lines.find((l) => l.catalogueItemId === selectedFixedPlan.catalogueItemId)
+    : undefined;
+  const selectedVariablePlans = variablePlans.filter((vp) =>
+    form.lines.some((l) => l.catalogueItemId === vp.catalogueItemId),
+  );
+  const productLines = form.lines.filter(
+    (l) => l.catalogueItemId !== selectedFixedPlan?.catalogueItemId && !allPlanCatIds.has(l.catalogueItemId),
+  );
+  const extraLegacyPlanLines = form.lines.filter(
+    (l) =>
+      l.catalogueItemId !== selectedFixedPlan?.catalogueItemId &&
+      allPlanCatIds.has(l.catalogueItemId) &&
+      !variablePlans.some((vp) => vp.catalogueItemId === l.catalogueItemId),
+  );
+  const shownProductLines = [...extraLegacyPlanLines, ...productLines];
+
+  const derivedMembershipType = [
+    ...(selectedFixedPlan ? [selectedFixedPlan.name] : []),
+    ...selectedVariablePlans.map((vp) => vp.name),
+  ]
+    .join(', ')
+    .slice(0, 60);
+  const derivedMembershipPlanId = selectedFixedPlan?.id ?? selectedVariablePlans[0]?.id ?? '';
+
+  // Specific fee validation message per variable service (e.g. "Enter the Personal Training fee.").
+  const variableErrorsByCatId = new Map<string, string>();
+  for (const l of form.lines) {
+    const item = byId.get(l.catalogueItemId);
+    if (item?.membershipPlan?.pricingType === 'VARIABLE') {
+      const raw = l.unitPrice?.trim() ?? '';
+      if (!MONEY.test(raw) || Number(raw) <= 0) {
+        variableErrorsByCatId.set(l.catalogueItemId, variableFeeErrorMessage(item.name));
+      }
+    }
+  }
+  const firstVariableError = variableErrorsByCatId.values().next().value;
+
+  const quoteItems: ReceiptLineInput[] = form.lines.map((l) => {
+    const item = byId.get(l.catalogueItemId);
+    const isVariable =
+      item?.membershipPlan?.pricingType === 'VARIABLE' ||
+      (item ? isPersonalTraining(item.name) : false);
+    return isVariable
+      ? {
+          catalogueItemId: l.catalogueItemId,
+          quantity: 1,
+          ...(l.unitPrice?.trim() && MONEY.test(l.unitPrice.trim())
+            ? { unitPrice: l.unitPrice.trim() }
+            : {}),
+        }
+      : { catalogueItemId: l.catalogueItemId, quantity: l.quantity };
+  });
+
+  const phoneError = validateInternationalPhone(form.memberPhone);
+  const validityError =
+    form.membershipStart && form.membershipEnd && form.membershipEnd < form.membershipStart
+      ? 'Valid thru cannot be before start date.'
+      : undefined;
+
   const quoteInput = {
-    items: form.lines,
+    items: quoteItems,
     discount: money(form.discount),
     amountReceived: cash ? money(form.amountReceived) : undefined,
   };
-  const quoteKey = form.lines.length ? JSON.stringify(quoteInput) : '';
+  const quoteKey = form.lines.length && !firstVariableError ? JSON.stringify(quoteInput) : '';
   const debounced = useDebounced(quoteKey, 200);
   const quote = useApi(() => (debounced ? api.quote(JSON.parse(debounced)) : Promise.resolve(null)), debounced);
   const shown = quote.data ?? null;
@@ -255,52 +483,133 @@ function Editor({
     cash && form.amountReceived && !MONEY.test(form.amountReceived)
       ? 'Enter a valid amount.'
       : fresh && shown && Number(shown.amountReceived) < Number(shown.total)
-        ? `Less than total (${inr(shown.total)}).`
+        ? `Amount is less than total (${inr(shown.total)}).`
         : undefined;
   const cardLastFourError = card && form.cardLastFour ? cardLastFourProblem(form.cardLastFour) : undefined;
   const upiError = upi && form.upiId ? upiIdProblem(form.upiId) : undefined;
   const cardMissing = card && (!form.cardType || !!cardLastFourProblem(form.cardLastFour));
   const upiMissing = upi && !!upiIdProblem(form.upiId);
-  const paymentIncomplete = cardMissing || upiMissing;
   const itemsError = quote.error && !discountError ? quote.error : undefined;
-  // Keeps the "Add item" list honest after a price change (the lines already use the quote).
+
   const pricesChanged = !!shown?.lines.some((l) => {
     const item = byId.get(l.catalogueItemId);
-    return item && Number(item.price) !== Number(l.unitPrice);
+    if (!item || item.membershipPlan?.pricingType === 'VARIABLE') return false;
+    return Number(item.price) !== Number(l.unitPrice);
   });
   useEffect(() => {
     if (pricesChanged) onPricesChanged();
   }, [pricesChanged, onPricesChanged]);
 
-  // A field the browser rejects may be in a closed section, or in the editor a phone has hidden
-  // behind the preview: show it first, so the browser can point at it.
   useEffect(() => {
-    const form = formRef.current!;
+    const formEl = formRef.current!;
     const reveal = (e: Event) => {
       flushSync(() => setView('edit'));
       (e.target as Element).closest('details')?.setAttribute('open', '');
     };
-    form.addEventListener('invalid', reveal, true);
-    return () => form.removeEventListener('invalid', reveal, true);
+    formEl.addEventListener('invalid', reveal, true);
+    return () => formEl.removeEventListener('invalid', reveal, true);
   }, []);
 
-  // Computers: the preview stays in view while the editor scrolls. Taller than the window, it moves
-  // with the page until its foot is in view, then stays: one scrollbar, and nothing is cut off.
   useEffect(() => {
     const aside = asideRef.current!;
+    const headerOffset = admin ? 116 : 76;
     const place = () => {
-      aside.style.top = `${Math.min(16, window.innerHeight - aside.offsetHeight - 16)}px`;
+      aside.style.top = `${Math.min(headerOffset, window.innerHeight - aside.offsetHeight - 16)}px`;
     };
     const resized = new ResizeObserver(place);
     resized.observe(aside);
     window.addEventListener('resize', place);
+    place();
     return () => {
       resized.disconnect();
       window.removeEventListener('resize', place);
     };
-  }, []);
+  }, [admin]);
 
-  function addItem(id: string) {
+  function applyMember(m: BillingMember | null) {
+    setSelectedMember(m);
+    if (!m) {
+      setForm((f) => ({
+        ...f,
+        memberId: '',
+        memberCode: '',
+        memberName: '',
+        memberPhone: '',
+      }));
+      return;
+    }
+    setForm((f) => formWithMember(f, m, catalogue, plans));
+  }
+
+  function selectFixedPlan(planId: string) {
+    const plan = fixedPlans.find((p) => p.id === planId);
+    setForm((f) => {
+      const prevPlan = fixedPlans.find((p) => p.id === f.membershipPlanId);
+      const withoutPrev = prevPlan
+        ? f.lines.filter((l) => l.catalogueItemId !== prevPlan.catalogueItemId)
+        : f.lines;
+      if (!plan) {
+        const hasVariable = variablePlans.some((vp) =>
+          withoutPrev.some((l) => l.catalogueItemId === vp.catalogueItemId),
+        );
+        return {
+          ...f,
+          membershipPlanId: '',
+          ...(hasVariable ? {} : { membershipStart: '', membershipEnd: '' }),
+          lines: withoutPrev,
+        };
+      }
+      const start = f.membershipStart || todayIst();
+      const end = addPlanDuration(start, plan.durationValue, plan.durationUnit);
+      const already = withoutPrev.some((l) => l.catalogueItemId === plan.catalogueItemId);
+      const lines =
+        byId.has(plan.catalogueItemId) && !already
+          ? [{ catalogueItemId: plan.catalogueItemId, quantity: 1 }, ...withoutPrev]
+          : withoutPrev;
+      return {
+        ...f,
+        membershipPlanId: planId,
+        membershipStart: start,
+        membershipEnd: end,
+        lines,
+      };
+    });
+  }
+
+  function toggleVariablePlan(plan: MembershipPlan) {
+    setForm((f) => {
+      const exists = f.lines.some((l) => l.catalogueItemId === plan.catalogueItemId);
+      if (exists) {
+        const nextLines = f.lines.filter((l) => l.catalogueItemId !== plan.catalogueItemId);
+        const keepDates =
+          !!f.membershipPlanId ||
+          variablePlans.some((vp) => nextLines.some((l) => l.catalogueItemId === vp.catalogueItemId));
+        return {
+          ...f,
+          lines: nextLines,
+          ...(keepDates ? {} : { membershipStart: '', membershipEnd: '' }),
+        };
+      }
+      const start = f.membershipStart || todayIst();
+      const end = f.membershipEnd || addPlanDuration(start, plan.durationValue, plan.durationUnit);
+      return {
+        ...f,
+        membershipStart: start,
+        membershipEnd: end,
+        lines: [
+          ...f.lines,
+          {
+            catalogueItemId: plan.catalogueItemId,
+            quantity: 1,
+            unitPrice: Number(plan.price) > 0 ? plan.price : '',
+          },
+        ],
+      };
+    });
+    setError(undefined);
+  }
+
+  function addProduct(id: string) {
     if (!id) return;
     setLines((ls) =>
       ls.some((l) => l.catalogueItemId === id)
@@ -309,9 +618,18 @@ function Editor({
     );
   }
 
-  function reset() {
+  async function reset() {
     const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-    if (!saved && dirty && !window.confirm('Clear unsaved receipt?')) return;
+    if (!saved && dirty) {
+      const ok = await askConfirm({
+        title: 'Reset receipt?',
+        description: 'Entered details and items will be cleared.',
+        confirmLabel: 'Reset',
+        tone: 'danger',
+      });
+      if (!ok) return;
+      toast.info('Receipt reset.');
+    }
     onReset();
   }
 
@@ -320,15 +638,59 @@ function Editor({
     if (!confirm) dialog.current?.close();
   }, [confirm]);
 
-  /** SAVE: get the latest server totals and ask for confirmation. Nothing is saved yet. */
   async function review(e: React.FormEvent) {
     e.preventDefault();
     if (busy || saved) return;
-    setBusy(true);
     setError(undefined);
+
+    if (!form.lines.length) {
+      setProductsOpen(true);
+      setError('Add a membership plan, service, or product.');
+      return;
+    }
+    if (firstVariableError) {
+      setServicesOpen(true);
+      flushSync(() => setView('edit'));
+      setError(firstVariableError);
+      return;
+    }
+    if (phoneError) {
+      flushSync(() => setView('edit'));
+      setError(phoneError);
+      return;
+    }
+    if (validityError) {
+      setServicesOpen(true);
+      flushSync(() => setView('edit'));
+      setError(validityError);
+      return;
+    }
+    if (discountError) {
+      flushSync(() => setView('edit'));
+      setError(discountError);
+      return;
+    }
+    if (cardMissing) {
+      setPaymentOpen(true);
+      flushSync(() => setView('edit'));
+      setError(!form.cardType ? 'Select card type.' : 'Enter last 4 digits.');
+      return;
+    }
+    if (upiMissing) {
+      setPaymentOpen(true);
+      flushSync(() => setView('edit'));
+      setError(upiIdProblem(form.upiId) ?? 'Enter a valid UPI ID.');
+      return;
+    }
+
+    setBusy(true);
     try {
       const q = await api.quote(quoteInput);
-      if (Number(q.amountReceived) < Number(q.total)) throw new Error('Cash received is less than total.');
+      if (Number(q.amountReceived) < Number(q.total)) {
+        setPaymentOpen(true);
+        flushSync(() => setView('edit'));
+        throw new Error('Amount is less than total.');
+      }
       const changed = fresh && shown && shown.quoteHash !== q.quoteHash;
       setConfirm({
         quote: q,
@@ -342,7 +704,6 @@ function Editor({
     }
   }
 
-  /** Confirmed: save exactly the confirmed totals, or show what changed and ask again. */
   async function save() {
     if (!confirm || busy || saved) return;
     const paymentFields =
@@ -352,13 +713,14 @@ function Editor({
           ? { upiId: form.upiId.trim() }
           : {};
     const input: ReceiptInput = {
-      memberName: form.memberName.trim(),
+      memberId: optional(form.memberId),
+      membershipPlanId: optional(derivedMembershipPlanId),
+      memberName: optional(form.memberName),
       memberCode: optional(form.memberCode),
-      membershipType: optional(form.membershipType),
+      membershipType: optional(derivedMembershipType),
+      membershipStart: optional(form.membershipStart),
       membershipEnd: optional(form.membershipEnd),
-      // Carried over unchanged from a receipt being corrected; this page does not edit them.
-      memberPhone: original?.memberPhone ?? undefined,
-      membershipStart: original?.membershipStart?.slice(0, 10),
+      memberPhone: optional(form.memberPhone),
       notes: original?.notes ?? undefined,
       ...quoteInput,
       paymentMethod: form.paymentMethod,
@@ -377,6 +739,11 @@ function Editor({
         : await api.createReceipt(input, attempt.current.key);
       setSaved(receipt);
       setConfirm(null);
+      toast.success(
+        original
+          ? `Receipt corrected (${receipt.receiptNumber}).`
+          : `Receipt saved (${receipt.receiptNumber}).`,
+      );
     } catch (err) {
       const changed = err instanceof ApiError && err.status === 409 ? (err.body.quote as Quote | undefined) : undefined;
       if (changed) {
@@ -386,7 +753,9 @@ function Editor({
         });
         quote.reload();
       } else {
-        setError(errorMessage(err));
+        const msg = errorMessage(err);
+        setError(msg);
+        toast.error(msg);
       }
     } finally {
       setBusy(false);
@@ -399,11 +768,14 @@ function Editor({
     financialYear: '',
     status: 'ISSUED',
     issuedAt: now,
-    memberName: form.memberName.trim(),
+    memberId: optional(form.memberId) ?? null,
+    membershipPlanId: optional(derivedMembershipPlanId) ?? null,
+    paperWidthMm: settings.paperWidthMm ?? 100,
+    memberName: form.memberName.trim() || '-',
     memberCode: optional(form.memberCode) ?? null,
-    memberPhone: null,
-    membershipType: optional(form.membershipType) ?? null,
-    membershipStart: null,
+    memberPhone: optional(form.memberPhone) ?? null,
+    membershipType: optional(derivedMembershipType) ?? null,
+    membershipStart: optional(form.membershipStart) ?? null,
     membershipEnd: optional(form.membershipEnd) ?? null,
     subtotal: shown?.subtotal ?? '0',
     discount: shown?.discount ?? '0',
@@ -428,129 +800,287 @@ function Editor({
     reissuedFrom: original && { id: original.id, receiptNumber: original.receiptNumber },
     reissuedAs: null,
   };
+
   const quoted = (id: string) => shown?.lines.find((l) => l.catalogueItemId === id);
   const q = confirm?.quote;
   const short = !!q && Number(q.amountReceived) < Number(q.total);
   const methodLabel = PAYMENT_METHODS.find((m) => m.value === form.paymentMethod)?.label ?? '';
-  const current = fresh ? shown : null; // server totals for exactly what is on screen
-  const canSave = !busy && !!form.lines.length && !discountError && !receivedError && !paymentIncomplete && !itemsError;
-  const canUseDraft = !busy && !!current && !discountError && !receivedError && !paymentIncomplete && !itemsError;
-  const draftInput: DraftPdfInput | undefined = canUseDraft
-    ? {
-        memberName: optional(form.memberName),
-        memberCode: optional(form.memberCode),
-        membershipType: optional(form.membershipType),
-        membershipEnd: optional(form.membershipEnd),
-        memberPhone: original?.memberPhone ?? undefined,
-        notes: original?.notes ?? undefined,
-        ...quoteInput,
-        paymentMethod: form.paymentMethod,
-        ...(card && form.cardType && form.cardLastFour
-          ? { cardType: form.cardType, cardLastFour: form.cardLastFour }
-          : {}),
-        ...(upi && form.upiId.trim() ? { upiId: form.upiId.trim() } : {}),
-        showPaymentDetails: form.showPaymentDetails,
-        reissuedFromId: original?.id,
-      }
-    : undefined;
-  const draftHint = !form.lines.length
-    ? 'Add at least one item.'
-    : discountError || receivedError || itemsError
-      ? 'Fix form errors.'
-      : cardMissing
-        ? 'Enter card type and last 4 digits.'
-        : upiMissing
-          ? 'Enter a valid UPI ID.'
-          : 'Calculating…';
-  const saveLabel = busy && !confirm ? 'Checking…' : 'Save receipt';
+  const current = fresh ? shown : null;
+  const canSubmitSave = !busy && !saved && form.lines.length > 0;
+  const saveLabel = busy && !confirm ? 'Saving…' : 'Save Receipt';
+
   const show = (v: typeof view) => {
     setView(v);
     window.scrollTo({ top: 0 });
   };
 
+  const customerSummary = selectedMember
+    ? `${selectedMember.memberCode} · ${selectedMember.name}`
+    : form.memberName.trim() || '-';
+
+  const serviceCount = (selectedFixedPlan ? 1 : 0) + selectedVariablePlans.length;
+  const servicesSummary = firstVariableError
+    ? firstVariableError
+    : derivedMembershipType
+      ? `${derivedMembershipType}${serviceCount > 1 ? ` (${serviceCount})` : ''}`
+      : 'None selected';
+
+  const productsSummary = shownProductLines.length
+    ? `${shownProductLines.length} ${shownProductLines.length === 1 ? 'item' : 'items'}`
+    : 'None added';
+
   return (
-    <div className="grid items-start gap-6 pb-28 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:gap-8 lg:pb-0">
+    <div className="grid items-start gap-6 pb-24 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:gap-6 lg:pb-0">
       <div className={`min-w-0 space-y-3 ${view === 'preview' ? 'max-lg:hidden' : ''}`}>
-        <form ref={formRef} id="receipt-form" onSubmit={review} className="space-y-3">
+        <form ref={formRef} id="receipt-form" onSubmit={review} className="space-y-3" noValidate>
           {original && !saved && (
             <div className="notice space-y-2">
-              <p>Correcting <strong>{original.receiptNumber}</strong>. Saving replaces it.</p>
-              <label className="label" htmlFor="reason">Correction reason *</label>
+              <p>Correcting <strong>{original.receiptNumber}</strong>.</p>
+              <label className="label" htmlFor="reason">Correction Reason *</label>
               <input id="reason" className="input" required minLength={3} maxLength={300} value={form.reason} onChange={set('reason')} />
             </div>
           )}
 
           <fieldset disabled={!!saved || busy} className="min-w-0 space-y-3">
+            {/* 1. Customer */}
             <Panel
               icon="member"
-              title="Member details"
-              summary={[form.memberName.trim() || 'Enter member details', form.memberCode.trim(), form.membershipType.trim()]
-                .filter(Boolean)
-                .join(' · ')}
+              title="Customer"
+              summary={customerSummary}
               open
             >
-              <Field label="Member name *" id="memberName">
-                <input id="memberName" className="input" required pattern=".*\S.*" title="Member name is required." maxLength={120} autoComplete="off" value={form.memberName} onChange={set('memberName')} />
-              </Field>
-              <Field label="Member ID" id="memberCode">
-                <input id="memberCode" className="input" maxLength={40} autoComplete="off" value={form.memberCode} onChange={set('memberCode')} />
-              </Field>
-              <Field label="Membership type" id="membershipType">
-                <input id="membershipType" className="input" maxLength={60} placeholder="e.g. Monthly, Annual" value={form.membershipType} onChange={set('membershipType')} />
-              </Field>
+              <MemberDetailsFields
+                memberCode={form.memberCode}
+                memberName={form.memberName}
+                memberPhone={form.memberPhone}
+                phoneError={phoneError}
+                selectedMember={selectedMember}
+                onFieldChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+                onSelectMember={applyMember}
+                onCreateMemberClick={() => setCreateMemberOpen(true)}
+              />
             </Panel>
 
+            {/* 2. Membership & Services */}
             <Panel
-              icon="items"
-              title="Receipt items"
-              summary={
-                form.lines.length
-                  ? `${form.lines.length} ${form.lines.length === 1 ? 'item' : 'items'}${current ? ` · ${inr(current.subtotal)}` : ''}`
-                  : 'Add items'
-              }
+              icon="plans"
+              title="Membership & Services"
+              summary={servicesSummary}
+              open={servicesOpen}
+              onToggle={setServicesOpen}
             >
-              <div className="space-y-3 sm:col-span-2">
-                <select className="input" value="" onChange={(e) => addItem(e.target.value)} aria-label="Add item">
-                  <option value="">+ Add item…</option>
-                  {catalogue.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {displayCatalogueName(i.name)} ({inr(i.price)})
+              <div className="sm:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="label mb-0" htmlFor="membershipPlanId">
+                    Select Membership Plan
+                  </label>
+                  {form.membershipPlanId && (
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-[#51463F] underline underline-offset-2"
+                      onClick={() => selectFixedPlan('')}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <select
+                  id="membershipPlanId"
+                  className="input mt-1"
+                  value={form.membershipPlanId}
+                  onChange={(e) => selectFixedPlan(e.target.value)}
+                >
+                  <option value="">Select Membership Plan</option>
+                  {fixedPlans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({inr(p.price)})
                     </option>
                   ))}
                 </select>
-                {form.lines.length === 0 ? (
-                  <p className="text-sm text-slate-500">No items added.</p>
-                ) : (
-                  <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-                    {form.lines.map((line, i) => {
+              </div>
+
+              {selectedFixedPlan && fixedPlanLine && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/70 px-3 py-2.5 sm:col-span-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-[#302B27]">{selectedFixedPlan.name}</p>
+                    <p className="flex items-center gap-1 text-xs text-[#6E654E]">
+                      <Icon name="lock" className="size-3" />
+                      {inr(selectedFixedPlan.price)}
+                    </p>
+                  </div>
+                  <Quantity
+                    value={fixedPlanLine.quantity}
+                    name={selectedFixedPlan.name}
+                    onChange={(quantity) =>
+                      setLines((ls) =>
+                        ls.map((l) =>
+                          l.catalogueItemId === selectedFixedPlan.catalogueItemId ? { ...l, quantity } : l,
+                        ),
+                      )
+                    }
+                  />
+                  <span className="min-w-20 text-right text-sm font-semibold tabular-nums text-[#302B27]">
+                    {fresh && quoted(selectedFixedPlan.catalogueItemId)
+                      ? inr(quoted(selectedFixedPlan.catalogueItemId)!.amount)
+                      : '…'}
+                  </span>
+                </div>
+              )}
+
+              {variablePlans.length > 0 && (
+                <div className="space-y-2.5 border-t border-[#EEE9DC] pt-3 sm:col-span-2">
+                  {variablePlans.map((vp) => {
+                    const line = form.lines.find((l) => l.catalogueItemId === vp.catalogueItemId);
+                    const feeErr = line ? variableErrorsByCatId.get(vp.catalogueItemId) : undefined;
+                    const lineAmount = line && fresh ? quoted(vp.catalogueItemId)?.amount : undefined;
+                    return (
+                      <div
+                        key={vp.id}
+                        className={`rounded-lg border px-3 py-2.5 ${
+                          line ? 'border-[#C9BD96] bg-[#E2DCC7]/35' : 'border-[#DDD6C5] bg-white'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#302B27]">
+                            <input
+                              type="checkbox"
+                              checked={!!line}
+                              onChange={() => toggleVariablePlan(vp)}
+                            />
+                            <span>{vp.name}</span>
+                          </label>
+                          {line && (
+                            <span className="text-sm font-semibold tabular-nums text-[#302B27]">
+                              {lineAmount ? inr(lineAmount) : '…'}
+                            </span>
+                          )}
+                        </div>
+                        {line && (
+                          <div className="mt-2.5">
+                            <label className="label" htmlFor={`var-fee-${vp.id}`}>
+                              Amount
+                            </label>
+                            <input
+                              id={`var-fee-${vp.id}`}
+                              className="input tabular-nums"
+                              inputMode="decimal"
+                              value={line.unitPrice ?? ''}
+                              aria-invalid={!!feeErr}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setLines((ls) =>
+                                  ls.map((l) =>
+                                    l.catalogueItemId === vp.catalogueItemId
+                                      ? { ...l, quantity: 1, unitPrice: val }
+                                      : l,
+                                  ),
+                                );
+                                setError(undefined);
+                              }}
+                            />
+                            {feeErr && (
+                              <p className="mt-1 text-xs text-red-700" role="alert">
+                                {feeErr}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(selectedFixedPlan || selectedVariablePlans.length > 0) && (
+                <>
+                  <Field label="Validity Start" id="membershipStart">
+                    <input
+                      id="membershipStart"
+                      type="date"
+                      className="input"
+                      value={form.membershipStart}
+                      onChange={set('membershipStart')}
+                    />
+                  </Field>
+                  <Field label="Valid Thru" id="membershipEnd" error={validityError}>
+                    <input
+                      id="membershipEnd"
+                      type="date"
+                      className="input"
+                      value={form.membershipEnd}
+                      aria-invalid={!!validityError}
+                      onChange={set('membershipEnd')}
+                    />
+                  </Field>
+                </>
+              )}
+            </Panel>
+
+            {/* 3. Products */}
+            <Panel
+              icon="products"
+              title="Products"
+              summary={productsSummary}
+              open={productsOpen}
+              onToggle={setProductsOpen}
+            >
+              <div className="space-y-3 sm:col-span-2">
+                <div>
+                  <label className="label" htmlFor="selectProduct">Select Product</label>
+                  <select
+                    id="selectProduct"
+                    className="input"
+                    value=""
+                    onChange={(e) => addProduct(e.target.value)}
+                  >
+                    <option value="">Select Product</option>
+                    {standaloneProducts.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {displayCatalogueName(i.name)} ({inr(i.price)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {shownProductLines.length > 0 && (
+                  <ul className="divide-y divide-[#EEE9DC] rounded-lg border border-[#DDD6C5]">
+                    {shownProductLines.map((line) => {
                       const item = byId.get(line.catalogueItemId);
-                      const name = item?.name ?? 'item';
+                      const name = item?.name ?? 'Product';
                       const amount = fresh ? quoted(line.catalogueItemId)?.amount : undefined;
                       const unitPrice = quoted(line.catalogueItemId)?.unitPrice ?? item?.price;
                       return (
                         <li key={line.catalogueItemId} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
                           <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
-                            <p className="text-sm font-medium break-words">
-                              {item?.name ?? <span className="text-red-700">Unavailable</span>}
+                            <p className="text-sm font-medium break-words text-[#302B27]">
+                              {item ? displayCatalogueName(item.name) : <span className="text-red-700">Unavailable</span>}
                             </p>
                             {unitPrice && (
-                              <p className="flex items-center gap-1 text-xs text-slate-500">
+                              <p className="flex items-center gap-1 text-xs text-[#6E654E]">
                                 <Icon name="lock" className="size-3" />
-                                {inr(unitPrice)} each
+                                {inr(unitPrice)}
                               </p>
                             )}
                           </div>
                           <Quantity
                             value={line.quantity}
                             name={name}
-                            onChange={(quantity) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, quantity } : l)))}
+                            onChange={(quantity) =>
+                              setLines((ls) =>
+                                ls.map((l) => (l.catalogueItemId === line.catalogueItemId ? { ...l, quantity } : l)),
+                              )
+                            }
                           />
-                          <span className="ml-auto w-24 text-right text-sm font-medium tabular-nums">{amount ? inr(amount) : '…'}</span>
+                          <span className="ml-auto w-20 text-right text-sm font-medium tabular-nums text-[#302B27] sm:w-24">
+                            {amount ? inr(amount) : '…'}
+                          </span>
                           <button
                             type="button"
-                            className="grid size-9 place-items-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-700"
+                            className="grid size-9 place-items-center rounded-md text-[#887E63] hover:bg-red-50 hover:text-red-700"
                             aria-label={`Remove ${name}`}
-                            onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
+                            onClick={() =>
+                              setLines((ls) => ls.filter((l) => l.catalogueItemId !== line.catalogueItemId))
+                            }
                           >
                             <Icon name="remove" />
                           </button>
@@ -559,20 +1089,23 @@ function Editor({
                     })}
                   </ul>
                 )}
+
                 {itemsError && <p className="alert" role="alert">{itemsError}</p>}
+
                 {admin && (
-                  <div className="border-t border-slate-100 pt-3">
+                  <div className="border-t border-[#EEE9DC] pt-3">
                     <button
                       type="button"
                       className="btn text-xs"
-                      onClick={() => setManageCatalogue((v) => !v)}
+                      onClick={() => setManageProducts((v) => !v)}
                     >
-                      {manageCatalogue ? 'Hide catalogue manager' : 'Manage catalogue'}
+                      {manageProducts ? 'Hide products manager' : 'Manage products'}
                     </button>
-                    {manageCatalogue && (
+                    {manageProducts && (
                       <div className="mt-3">
                         <CatalogueManager
                           gstEnabled={gstEnabled}
+                          productsOnly
                           onChanged={() => {
                             onPricesChanged();
                             quote.reload();
@@ -585,26 +1118,37 @@ function Editor({
               </div>
             </Panel>
 
+            {/* 4. Discount */}
             <Panel
               icon="discount"
               title="Discount"
-              summary={discountError ? 'Invalid discount' : current && Number(current.discount) ? `${inr(current.discount)} off` : 'None'}
+              summary={discountError ? 'Invalid amount' : current && Number(current.discount) ? `${inr(current.discount)} off` : 'None'}
             >
-              <Field label="Discount (₹)" id="discount" error={discountError} hint="Optional flat discount.">
-                <input id="discount" className="input" inputMode="decimal" placeholder="0" value={form.discount} onChange={set('discount')} aria-invalid={!!discountError} />
+              <Field label="Amount" id="discount" error={discountError}>
+                <input
+                  id="discount"
+                  className="input tabular-nums"
+                  inputMode="decimal"
+                  value={form.discount}
+                  onChange={set('discount')}
+                  aria-invalid={!!discountError}
+                />
               </Field>
             </Panel>
 
+            {/* 5. Payment */}
             <Panel
               icon="payment"
               title="Payment"
+              open={paymentOpen}
+              onToggle={setPaymentOpen}
               summary={
                 receivedError
-                  ? 'Check cash received'
+                  ? 'Check amount'
                   : cardMissing
-                    ? 'Card · enter details'
+                    ? 'Enter card details'
                     : upiMissing
-                      ? 'UPI · enter ID'
+                      ? 'Enter UPI ID'
                       : cash && current
                         ? `Cash · change ${inr(current.changeDue)}`
                         : card && form.cardType && form.cardLastFour
@@ -615,12 +1159,12 @@ function Editor({
               }
             >
               <fieldset className="sm:col-span-2">
-                <legend className="label">Payment method</legend>
+                <legend className="label">Payment Method</legend>
                 <div className="grid grid-cols-3 gap-2">
                   {PAYMENT_METHODS.map((m) => (
                     <label
                       key={m.value}
-                      className="flex cursor-pointer items-center justify-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 has-checked:border-slate-900 has-checked:bg-slate-900 has-checked:text-white has-focus-visible:ring-2 has-focus-visible:ring-slate-400"
+                      className="flex cursor-pointer items-center justify-center rounded-lg border border-[#DDD6C5] bg-white px-3 py-2 text-sm font-medium text-[#51463F] hover:bg-[#F7F5EE] has-checked:border-[#51463F] has-checked:bg-[#51463F] has-checked:text-white has-focus-visible:ring-2 has-focus-visible:ring-[#B6A369]"
                     >
                       <input
                         type="radio"
@@ -637,20 +1181,19 @@ function Editor({
               </fieldset>
               {cash && (
                 <>
-                  <Field label="Amount received (₹)" id="amountReceived" error={receivedError} hint="Leave blank for exact total.">
+                  <Field label="Amount" id="amountReceived" error={receivedError}>
                     <input
                       id="amountReceived"
-                      className="input"
+                      className="input tabular-nums"
                       inputMode="decimal"
-                      placeholder={shown ? `${shown.total} (exact)` : 'Same as total'}
                       value={form.amountReceived}
                       onChange={set('amountReceived')}
                       aria-invalid={!!receivedError}
                     />
                   </Field>
-                  <Field label="Change / Balance" id="change">
+                  <Field label="Change" id="change">
                     <output id="change" className="locked flex items-center gap-1 tabular-nums">
-                      <Icon name="lock" className="size-3 text-slate-400" />
+                      <Icon name="lock" className="size-3 text-[#887E63]" />
                       {current ? inr(current.changeDue) : '…'}
                     </output>
                   </Field>
@@ -658,7 +1201,7 @@ function Editor({
               )}
               {card && (
                 <>
-                  <Field label="Card type *" id="cardType">
+                  <Field label="Card Type *" id="cardType">
                     <select
                       id="cardType"
                       className="input"
@@ -666,7 +1209,7 @@ function Editor({
                       value={form.cardType}
                       onChange={set('cardType')}
                     >
-                      <option value="">Select card type…</option>
+                      <option value="">Select Card Type</option>
                       {CARD_TYPES.map((c) => (
                         <option key={c.value} value={c.value}>
                           {c.label}
@@ -674,7 +1217,7 @@ function Editor({
                       ))}
                     </select>
                   </Field>
-                  <Field label="Card last 4 digits *" id="cardLastFour" error={cardLastFourError}>
+                  <Field label="Card Last 4 Digits *" id="cardLastFour" error={cardLastFourError}>
                     <input
                       id="cardLastFour"
                       className="input tabular-nums"
@@ -682,7 +1225,6 @@ function Editor({
                       maxLength={4}
                       pattern="\d{4}"
                       required
-                      placeholder="4242"
                       autoComplete="off"
                       value={form.cardLastFour}
                       onChange={(e) =>
@@ -704,7 +1246,6 @@ function Editor({
                       className="input"
                       required
                       maxLength={100}
-                      placeholder="name@okaxis"
                       autoComplete="off"
                       value={form.upiId}
                       onChange={set('upiId')}
@@ -713,8 +1254,8 @@ function Editor({
                   </Field>
                 </div>
               )}
-              <div className="sm:col-span-2 border-t border-slate-100 pt-2">
-                <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <div className="sm:col-span-2 border-t border-[#EEE9DC] pt-2">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-[#51463F]">
                   <input
                     type="checkbox"
                     checked={form.showPaymentDetails}
@@ -724,49 +1265,28 @@ function Editor({
                 </label>
               </div>
             </Panel>
-
-            <Panel
-              icon="validity"
-              title="Membership validity"
-              summary={form.membershipEnd ? `Valid thru ${receiptDay(form.membershipEnd)}` : 'Not set'}
-            >
-              <Field
-                label="Membership valid thru"
-                id="membershipEnd"
-                hint={form.membershipEnd ? `Prints as ${receiptDay(form.membershipEnd)}.` : 'Optional.'}
-              >
-                <input id="membershipEnd" type="date" className="input" value={form.membershipEnd} onChange={set('membershipEnd')} />
-              </Field>
-            </Panel>
           </fieldset>
         </form>
 
         <Panel
           icon="receipt"
-          title="Receipt information"
-          summary={saved ? saved.receiptNumber : `${settings.receiptPrefix} · Assigned on save`}
+          title="Receipt Information"
+          summary={saved ? saved.receiptNumber : `${settings.receiptPrefix} · Auto`}
           badge={admin ? 'Admin' : 'Auto'}
         >
           <dl className="contents">
-            <Locked label="Receipt number">{saved?.receiptNumber ?? 'Assigned on save'}</Locked>
-            <Locked label="Date and time">
+            <Locked label="Receipt Number">{saved?.receiptNumber ?? 'Assigned on save'}</Locked>
+            <Locked label="Date & Time (IST)">
               {saved
                 ? `${receiptDate(saved.issuedAt)}, ${receiptTime(saved.issuedAt)}`
                 : `${receiptDate(now)}, ${receiptTime(now)}`}
             </Locked>
           </dl>
-          {admin && (
-            <p className="text-xs text-slate-600 sm:col-span-2">
-              Series prefix: <strong>{settings.receiptPrefix}</strong> · GST: <strong>{gstEnabled ? 'On' : 'Off'}</strong>.
-              Change prefix and tax settings in Business details below or{' '}
-              <Link className="underline" href="/admin/settings">Admin Settings</Link>.
-            </p>
-          )}
         </Panel>
 
         <Panel
           icon="business"
-          title="Business details"
+          title="Business Details"
           summary={issuer.businessName}
           badge={admin ? 'Admin' : 'Locked'}
         >
@@ -782,7 +1302,7 @@ function Editor({
             </div>
           ) : (
             <dl className="contents">
-              <Locked label="Business name">{issuer.businessName}</Locked>
+              <Locked label="Business Name">{issuer.businessName}</Locked>
               <Locked label="Phone">{issuer.phone ?? '-'}</Locked>
               <Locked label="Address" wide>{issuer.address}</Locked>
               {(issuer.city || issuer.state || issuer.pinCode) && (
@@ -791,7 +1311,7 @@ function Editor({
                 </Locked>
               )}
               {issuer.email && <Locked label="Email">{issuer.email}</Locked>}
-              <Locked label="Footer and website" wide>{issuer.receiptFooter ?? '-'}</Locked>
+              <Locked label="Footer" wide>{issuer.receiptFooter ?? '-'}</Locked>
               <Locked label="GST" wide>
                 {gstEnabled ? `GSTIN ${issuer.gstin}` : 'Off'}
               </Locked>
@@ -801,27 +1321,36 @@ function Editor({
 
         <Panel
           icon="design"
-          title="Receipt design"
-          summary="80 mm thermal"
+          title="Receipt Design"
+          summary={`${(saved ?? draft).paperWidthMm ?? 100} mm thermal`}
           badge={admin ? 'Admin' : 'Fixed'}
         >
           {admin ? (
-            <div className="sm:col-span-2">
-              <ReceiptDesignForm
+            <div className="space-y-6 sm:col-span-2">
+              <PaperSettingsForm
                 settings={settings}
                 onSaved={() => {
                   onSettingsChanged();
                   quote.reload();
                 }}
               />
+              <div className="border-t border-[#EEE9DC] pt-4">
+                <ReceiptDesignForm
+                  settings={settings}
+                  onSaved={() => {
+                    onSettingsChanged();
+                    quote.reload();
+                  }}
+                />
+              </div>
             </div>
           ) : (
             <dl className="contents">
               <Locked label="Template">BAR N BOX</Locked>
-              <Locked label="Paper">80 mm thermal</Locked>
+              <Locked label="Paper">{settings.paperWidthMm ?? 100} mm thermal</Locked>
               <Locked label="Font">{mixcase ? 'Mixcase' : mixcase === false ? 'Noto Sans' : '…'}</Locked>
               <Locked label="Colours">
-                <span className="mr-1.5 inline-block size-3 rounded-sm border border-slate-300 bg-[#d8ccb4] align-middle" />
+                <span className="mr-1.5 inline-block size-3 rounded-sm border border-[#DDD6C5] bg-[#d8ccb4] align-middle" />
                 Beige paper, dark ink
               </Locked>
             </dl>
@@ -831,103 +1360,86 @@ function Editor({
         <RecentReceipts refresh={saved?.id} />
       </div>
 
-      <aside ref={asideRef} className={`flex min-w-0 flex-col gap-4 lg:sticky ${view === 'edit' ? 'max-lg:hidden' : ''}`}>
-        {/* The toolbar. On computers it stays at the top of the window while the page scrolls. */}
-        <div className="card p-3 lg:sticky lg:top-4 lg:z-10">
-          <ReceiptActions
-            r={saved ?? draft}
-            draftInput={saved ? undefined : draftInput}
-            canUseDraft={!saved && canUseDraft}
-            draftHint={draftHint}
-          >
-            <button type="button" className="btn" disabled={busy} onClick={reset}>
-              <Icon name="reset" />
-              {saved ? 'New receipt' : original ? 'Cancel correction' : 'Reset'}
+      {/* 6. Receipt Preview & Single-Row Actions */}
+      <aside ref={asideRef} className={`flex min-w-0 flex-col gap-3 lg:sticky ${view === 'edit' ? 'max-lg:hidden' : ''}`}>
+        <div className={`card p-2.5 lg:sticky lg:z-10 ${admin ? 'lg:top-28' : 'lg:top-18'}`}>
+          <ReceiptActions r={saved} oneRow>
+            <button
+              type="button"
+              className="btn min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs"
+              disabled={busy}
+              onClick={reset}
+            >
+              <Icon name="reset" className="size-3.5" />
+              <span>{saved ? 'New Receipt' : original ? 'Cancel' : 'Reset'}</span>
             </button>
-            {!saved && (
-              // Last in the row, on the right. Phones save from the bottom bar instead.
-              <button form="receipt-form" className="btn-primary order-last ml-auto max-lg:hidden" disabled={!canSave}>
-                <Icon name="save" />
-                {saveLabel}
-              </button>
-            )}
+            <button
+              form="receipt-form"
+              className="btn-primary min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs"
+              disabled={!canSubmitSave}
+            >
+              <Icon name="save" className="size-3.5" />
+              <span>{saveLabel}</span>
+            </button>
           </ReceiptActions>
           {error && !confirm && <p className="alert mt-2" role="alert">{error}</p>}
         </div>
 
         {saved && (
-          <div
-            className={`card space-y-1 p-4 ${
-              sheetStatus === 'SYNCED'
-                ? 'border-emerald-300 bg-emerald-50'
-                : sheetStatus === 'FAILED'
-                  ? 'border-red-300 bg-red-50'
-                  : 'border-amber-300 bg-amber-50'
-            }`}
-            role="status"
-          >
-            <p
-              className={`font-semibold ${
-                sheetStatus === 'SYNCED'
-                  ? 'text-emerald-900'
-                  : sheetStatus === 'FAILED'
-                    ? 'text-red-900'
-                    : 'text-amber-900'
-              }`}
-            >
-              {sheetStatus === 'SYNCED'
-                ? `Receipt saved (${saved.receiptNumber}).`
-                : sheetStatus === 'FAILED'
-                  ? `Google Sheets failed (${saved.receiptNumber}).`
-                  : `Receipt saved (${saved.receiptNumber}).`}
+          <div className="card space-y-1 border-[#B6A369] bg-[#E2DCC7]/45 p-3.5" role="status">
+            <p className="font-semibold text-[#302B27]">
+              Receipt saved ({saved.receiptNumber}).
             </p>
-            <SheetSyncLine id={saved.id} onStatus={setSheetStatus} />
-            <p className="text-sm">
-              <Link className="underline" href={`/?reissue=${saved.id}`}>Correct &amp; reissue</Link>
+            <p className="text-xs text-[#51463F]">
+              {receiptDate(saved.issuedAt)}, {receiptTime(saved.issuedAt)} IST · {saved.createdByUsername || 'Staff'}
+            </p>
+            <p className="text-xs">
+              <Link className="font-medium text-[#51463F] underline" href={`/?reissue=${saved.id}`}>
+                Correct &amp; reissue
+              </Link>
             </p>
           </div>
         )}
 
-        {/* The receipt on a light wash of its own paper colour, sized to the room (globals.css .preview-stage). */}
-        <section aria-label="Receipt preview" className="preview-stage rounded-2xl border border-stone-200 bg-stage px-3 py-4 sm:px-6 sm:py-6">
+        <section
+          aria-label="Receipt Preview"
+          className="preview-stage rounded-2xl border border-[#DDD6C5] bg-stage px-3 py-4 sm:px-6 sm:py-6"
+        >
           {saved && (
-            <p className="mb-4 flex items-center justify-center gap-2 text-center text-xs text-slate-600">
-              <span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+            <p className="mb-4 flex items-center justify-center gap-2 text-center text-xs font-medium text-[#51463F]">
+              <span className="size-2 shrink-0 rounded-full bg-emerald-600" aria-hidden="true" />
               {saved.receiptNumber}
             </p>
           )}
-          <div className={`receipt-sheet mx-auto w-fit transition-opacity ${!saved && !fresh && form.lines.length ? 'opacity-60' : ''}`}>
+          <div
+            data-width={(saved ?? draft).paperWidthMm ?? 100}
+            className={`receipt-sheet mx-auto w-fit transition-opacity ${!saved && !fresh && form.lines.length ? 'opacity-60' : ''}`}
+          >
             <BnbReceipt r={saved ?? draft} />
           </div>
         </section>
       </aside>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 p-2 backdrop-blur lg:hidden">
-        <div className="mx-auto grid max-w-md grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+      {/* Mobile Edit / Preview switcher */}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#DDD6C5] bg-white/95 p-2 backdrop-blur lg:hidden">
+        <div className="mx-auto grid max-w-md grid-cols-2 gap-1.5 rounded-lg bg-[#F1F0E9] p-1">
           {(['edit', 'preview'] as const).map((v) => {
-            const total = v === 'preview' && !saved && current && <span className="block text-xs font-normal opacity-75">Total {inr(current.total)}</span>;
-            return v === 'preview' && view === 'preview' && !saved ? (
-              // The preview is showing: this place now saves, with the same confirmation. Its own key
-              // makes it a new element: reusing the tab would turn the tap that opened the preview
-              // into a submit.
-              <button key="save" form="receipt-form" className="btn-primary min-h-11 px-3 py-2" disabled={!canSave}>
-                <Icon name="save" />
-                <span className="text-left leading-tight">
-                  {saveLabel}
-                  {total}
-                </span>
-              </button>
-            ) : (
+            const total = v === 'preview' && !saved && current && (
+              <span className="block text-xs font-normal opacity-80">{inr(current.total)}</span>
+            );
+            return (
               <button
                 key={v}
                 type="button"
                 aria-pressed={view === v}
                 onClick={() => show(v)}
-                className={`flex min-h-11 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${view === v ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}
+                className={`flex min-h-11 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${
+                  view === v ? 'bg-[#51463F] text-white shadow-xs' : 'text-[#51463F]'
+                }`}
               >
                 <Icon name={v === 'edit' ? 'edit' : 'preview'} />
                 <span className="text-left leading-tight">
-                  {v === 'edit' ? 'Edit' : saved ? 'Receipt' : 'Preview & save'}
+                  {v === 'edit' ? 'Edit' : 'Preview'}
                   {total}
                 </span>
               </button>
@@ -936,29 +1448,47 @@ function Editor({
         </div>
       </div>
 
+      {/* Save confirmation modal */}
       <dialog ref={dialog} className="modal" onClose={() => setConfirm(null)} onCancel={(e) => busy && e.preventDefault()}>
         {q && (
           <div className="space-y-3 text-sm">
-            <h2 className="text-lg font-semibold">{original ? 'Save corrected receipt?' : 'Save receipt?'}</h2>
+            <h2 className="text-lg font-semibold text-[#302B27]">
+              {original ? 'Save corrected receipt?' : 'Save Receipt?'}
+            </h2>
             {confirm.note && <p className="notice">{confirm.note}</p>}
             <dl className="space-y-0.5">
-              <Pair k="Member" v={[form.memberName.trim(), form.memberCode.trim()].filter(Boolean).join(' · ')} />
-              <Pair k="Membership" v={form.membershipType.trim() || '-'} />
-              <Pair k="Valid thru" v={form.membershipEnd ? receiptDay(form.membershipEnd) : '-'} />
+              <Pair
+                k="Customer"
+                v={
+                  [form.memberName.trim(), form.memberCode.trim()].filter(Boolean).join(' · ') ||
+                  '-'
+                }
+              />
+              {derivedMembershipType && <Pair k="Membership & Services" v={derivedMembershipType} />}
+              {form.membershipEnd && <Pair k="Valid Thru" v={receiptDay(form.membershipEnd)} />}
             </dl>
-            <dl className="space-y-0.5 border-t border-slate-200 pt-2">
-              {q.lines.map((l) => (
-                <Pair key={l.catalogueItemId} k={`${l.name} × ${l.quantity}`} v={inr(l.amount)} />
-              ))}
+            <dl className="space-y-0.5 border-t border-[#DDD6C5] pt-2">
+              {q.lines.map((l) => {
+                const isVar =
+                  byId.get(l.catalogueItemId)?.membershipPlan?.pricingType === 'VARIABLE' ||
+                  isPersonalTraining(l.name);
+                return (
+                  <Pair
+                    key={l.catalogueItemId}
+                    k={isVar ? l.name : `${l.name} × ${l.quantity}`}
+                    v={inr(l.amount)}
+                  />
+                );
+              })}
             </dl>
-            <dl className="space-y-0.5 border-t border-slate-200 pt-2">
+            <dl className="space-y-0.5 border-t border-[#DDD6C5] pt-2">
               <Pair k="Subtotal" v={inr(q.subtotal)} />
               <Pair k="Discount" v={`- ${inr(q.discount)}`} />
               <Pair k="Total" v={inr(q.total)} strong />
               <Pair k="Payment" v={methodLabel} />
               {cash && (
                 <>
-                  <Pair k="Amount received" v={inr(q.amountReceived)} />
+                  <Pair k="Amount" v={inr(q.amountReceived)} />
                   <Pair k="Change" v={inr(q.changeDue)} />
                 </>
               )}
@@ -969,31 +1499,39 @@ function Editor({
                 />
               )}
               {upi && form.upiId.trim() && <Pair k="UPI ID" v={form.upiId.trim()} />}
-              {!form.showPaymentDetails && <Pair k="Receipt printout" v="Payment details hidden" />}
+              {!form.showPaymentDetails && <Pair k="Receipt" v="Payment details hidden" />}
             </dl>
-            <p className="alert">
+            <p className="notice">
               {original
                 ? `This voids ${original.receiptNumber} and saves a new receipt.`
-                : 'This assigns a receipt number and saves to Google Sheets.'}
+                : 'This assigns an official receipt number and saves the receipt.'}
             </p>
-            {short && <p className="alert">Cash received is less than total.</p>}
+            {short && <p className="alert">Amount is less than total.</p>}
             {error && <p className="alert" role="alert">{error}</p>}
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn" disabled={busy} onClick={() => setConfirm(null)}>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" className="btn w-full sm:w-auto" disabled={busy} onClick={() => setConfirm(null)}>
                 Cancel
               </button>
-              <button type="button" className="btn-primary" disabled={busy || short} onClick={save} autoFocus>
-                {busy ? 'Saving…' : 'Confirm and save'}
+              <button type="button" className="btn-primary w-full sm:w-auto" disabled={busy || short} onClick={save} autoFocus>
+                {busy ? 'Saving…' : 'Confirm and Save'}
               </button>
             </div>
           </div>
         )}
       </dialog>
+
+      <BillingMemberModal
+        open={createMemberOpen}
+        onCreated={(created) => {
+          setCreateMemberOpen(false);
+          applyMember(created);
+        }}
+        onClose={() => setCreateMemberOpen(false)}
+      />
     </div>
   );
 }
 
-/** One editor section: opens and closes, and says what it holds while closed. */
 function Panel({
   icon,
   title,
@@ -1006,53 +1544,53 @@ function Panel({
   icon: IconName;
   title: string;
   summary: string;
-  /** For sections staff cannot change. */
   badge?: string;
   open?: boolean;
   onToggle?: (open: boolean) => void;
   children: React.ReactNode;
 }) {
-  const [isOpen, setIsOpen] = useState(!!open);
+  const [internalOpen, setInternalOpen] = useState(!!open);
+  const controlled = onToggle !== undefined;
+  const isOpen = controlled ? !!open : internalOpen;
+
   return (
     <details
       className="panel group"
       open={isOpen}
       onToggle={(e) => {
         const next = e.currentTarget.open;
-        setIsOpen(next);
-        onToggle?.(next);
+        if (controlled) {
+          onToggle(next);
+        } else {
+          setInternalOpen(next);
+        }
       }}
     >
       <summary>
-        <span className="grid size-9 place-items-center rounded-lg bg-slate-100 text-slate-600 group-open:bg-ink group-open:text-white">
+        <span className="grid size-9 place-items-center rounded-lg bg-[#E2DCC7]/75 text-[#51463F] transition-colors group-open:bg-[#51463F] group-open:text-white">
           <Icon name={icon} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block font-semibold">{title}</span>
-          <span className="block truncate text-sm text-slate-500">{summary}</span>
+          <span className="block font-semibold text-[#302B27]">{title}</span>
+          <span className="block truncate text-sm text-[#6E654E]">{summary}</span>
         </span>
         {badge && (
-          <span className="chip bg-slate-100 text-slate-600">
+          <span className="chip bg-[#E2DCC7]/75 text-[#51463F]">
             <Icon name="lock" className="size-3" />
             {badge}
           </span>
         )}
-        <Icon name="chevron" className="size-5 text-slate-400 transition-transform group-open:rotate-180" />
+        <Icon name="chevron" className="size-5 text-[#887E63] transition-transform group-open:rotate-180" />
       </summary>
       <div className="panel-body">{children}</div>
     </details>
   );
 }
 
-/**
- * The latest receipts, loaded each time the section is opened (and after a save). The full
- * history is the Google Sheet. A receipt's Sheet status comes from the server when it is opened:
- * the history list (GET /receipts) does not include it.
- */
 function RecentReceipts({ refresh }: { refresh?: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <Panel icon="history" title="Recent receipts" summary="Latest 20" onToggle={setOpen}>
+    <Panel icon="history" title="Recent Receipts" summary="Latest 20" open={open} onToggle={setOpen}>
       {open && <RecentList refresh={refresh} />}
     </Panel>
   );
@@ -1068,19 +1606,18 @@ function RecentList({ refresh }: { refresh?: string }) {
       </div>
     );
   }
-  if (!list.data) return <p className="text-sm text-slate-500 sm:col-span-2">Loading…</p>;
+  if (!list.data) return <p className="text-sm text-[#6E654E] sm:col-span-2">Loading…</p>;
   const { data, total } = list.data;
-  if (!data.length) return <p className="text-sm text-slate-500 sm:col-span-2">No receipts yet.</p>;
+  if (!data.length) return <p className="text-sm text-[#6E654E] sm:col-span-2">No receipts yet.</p>;
   return (
-    // min-w-0: the rows' truncated member lines must not widen the panel's grid on phones.
     <div className="min-w-0 space-y-2 sm:col-span-2">
-      <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+      <ul className="divide-y divide-[#EEE9DC] rounded-lg border border-[#DDD6C5]">
         {data.map((r) => (
           <RecentRow key={r.id} r={r} />
         ))}
       </ul>
       {total > data.length && (
-        <p className="text-xs text-slate-500">Showing latest {data.length} of {total}.</p>
+        <p className="text-xs text-[#6E654E]">Showing latest {data.length} of {total}.</p>
       )}
     </div>
   );
@@ -1091,19 +1628,18 @@ function RecentRow({ r }: { r: ReceiptSummary }) {
   return (
     <li>
       <details className="group/row" onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-2.5 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-slate-400 [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-2.5 hover:bg-[#F7F5EE] focus-visible:outline-2 focus-visible:outline-[#B6A369] [&::-webkit-details-marker]:hidden">
           <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
+            <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium text-[#302B27]">
               {r.receiptNumber}
               {r.status === 'VOID' && <span className="chip bg-red-100 text-red-800">Void</span>}
-              <SheetBadge status={r.sheetStatus} />
             </span>
-            <span className="block truncate text-xs text-slate-500">
-              {r.memberName} · {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}
+            <span className="block truncate text-xs text-[#6E654E]">
+              {r.memberName && r.memberName !== 'Walk-in' ? r.memberName : '-'} · {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}
             </span>
           </span>
-          <span className="text-sm font-medium tabular-nums">{inr(r.total)}</span>
-          <Icon name="chevron" className="size-4 text-slate-400 transition-transform group-open/row:rotate-180" />
+          <span className="text-sm font-semibold tabular-nums text-[#302B27]">{inr(r.total)}</span>
+          <Icon name="chevron" className="size-4 text-[#887E63] transition-transform group-open/row:rotate-180" />
         </summary>
         {open && <RecentDetail id={r.id} />}
       </details>
@@ -1111,44 +1647,51 @@ function RecentRow({ r }: { r: ReceiptSummary }) {
   );
 }
 
-/** A saved receipt's Sheet status and actions, as after saving it. */
 function RecentDetail({ id }: { id: string }) {
   const receipt = useApi(() => api.getReceipt(id), `recent-receipt:${id}`);
   if (receipt.error) return <p className="alert mx-3 mb-3" role="alert">{receipt.error}</p>;
   const r = receipt.data;
-  if (!r) return <p className="px-3 pb-3 text-sm text-slate-500">Loading…</p>;
+  if (!r) return <p className="px-3 pb-3 text-sm text-[#6E654E]">Loading…</p>;
   return (
-    <div className="space-y-2 px-3 pb-3">
-      <SheetSyncLine id={r.id} />
+    <div className="space-y-2 border-t border-[#EEE9DC] bg-[#F1F0E9]/50 px-3 py-3">
       <ReceiptActions r={r} />
       <p className="text-sm">
         {r.reissuedAs ? (
           `Corrected: replaced by ${r.reissuedAs.receiptNumber}.`
         ) : (
-          <>
-            <Link className="underline" href={`/?reissue=${r.id}`}>Correct &amp; reissue</Link>
-          </>
+          <Link className="text-[#51463F] underline" href={`/?reissue=${r.id}`}>
+            Correct &amp; reissue
+          </Link>
         )}
       </p>
     </div>
   );
 }
 
-function Field({ label, id, error, hint, children }: { label: string; id: string; error?: string; hint?: string; children: React.ReactNode }) {
+function Field({
+  label,
+  id,
+  error,
+  children,
+}: {
+  label: string;
+  id: string;
+  error?: string;
+  children: React.ReactNode;
+}) {
   return (
     <div>
       <label className="label" htmlFor={id}>{label}</label>
       {children}
-      {error ? <p className="mt-1 text-xs text-red-700">{error}</p> : hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+      {error && <p className="mt-1 text-xs text-red-700" role="alert">{error}</p>}
     </div>
   );
 }
 
-/** A value shown for reference that staff cannot change. */
 function Locked({ label, wide, children }: { label: string; wide?: boolean; children: React.ReactNode }) {
   return (
     <div className={`locked ${wide ? 'sm:col-span-2' : ''}`}>
-      <dt className="flex items-center gap-1 text-xs font-medium text-slate-500">
+      <dt className="flex items-center gap-1 text-xs font-medium text-[#6E654E]">
         <Icon name="lock" className="size-3" />
         {label}
       </dt>
@@ -1157,18 +1700,17 @@ function Locked({ label, wide, children }: { label: string; wide?: boolean; chil
   );
 }
 
-/** Quantity 1 to 1000, with buttons large enough to tap. */
 function Quantity({ value, name, onChange }: { value: number; name: string; onChange: (n: number) => void }) {
   const set = (n: number) => onChange(Math.max(1, Math.min(1000, n || 1)));
-  const step = 'grid size-9 place-items-center text-slate-600 hover:bg-slate-50 disabled:opacity-40';
+  const step = 'grid size-9 place-items-center text-[#51463F] hover:bg-[#F7F5EE] disabled:opacity-40';
   return (
-    <div className="inline-flex items-center overflow-hidden rounded-md border border-slate-300 bg-white">
+    <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#DDD6C5] bg-white">
       <button type="button" className={step} aria-label={`One less ${name}`} disabled={value <= 1} onClick={() => set(value - 1)}>
         <Icon name="minus" />
       </button>
       <input
         type="number"
-        className="w-12 border-x border-slate-300 py-1.5 text-center text-sm tabular-nums outline-none [appearance:textfield] focus:bg-slate-50 [&::-webkit-inner-spin-button]:appearance-none"
+        className="w-12 border-x border-[#DDD6C5] py-1.5 text-center text-sm tabular-nums outline-none [appearance:textfield] focus:bg-[#F7F5EE] [&::-webkit-inner-spin-button]:appearance-none"
         min={1}
         max={1000}
         required
@@ -1185,7 +1727,7 @@ function Quantity({ value, name, onChange }: { value: number; name: string; onCh
 
 function Pair({ k, v, strong }: { k: string; v: string; strong?: boolean }) {
   return (
-    <div className={`flex justify-between gap-4 ${strong ? 'text-base font-semibold' : ''}`}>
+    <div className={`flex justify-between gap-4 ${strong ? 'text-base font-semibold text-[#302B27]' : ''}`}>
       <dt className="min-w-0 break-words">{k}</dt>
       <dd className="text-right tabular-nums">{v}</dd>
     </div>
