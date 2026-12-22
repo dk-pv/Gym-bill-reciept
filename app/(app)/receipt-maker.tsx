@@ -739,6 +739,9 @@ function Editor({
         : await api.createReceipt(input, attempt.current.key);
       setSaved(receipt);
       setConfirm(null);
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setView('preview');
+      }
       toast.success(
         original
           ? `Receipt corrected (${receipt.receiptNumber}).`
@@ -809,10 +812,99 @@ function Editor({
   const canSubmitSave = !busy && !saved && form.lines.length > 0;
   const saveLabel = busy && !confirm ? 'Saving…' : 'Save Receipt';
 
+  useEffect(() => {
+    if (view !== 'preview') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
+        setView('edit');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [view]);
+
   const show = (v: typeof view) => {
     setView(v);
-    window.scrollTo({ top: 0 });
+    if (v === 'edit') {
+      window.scrollTo({ top: 0 });
+    }
   };
+
+  const resetButton = (
+    <button
+      type="button"
+      className="btn min-h-10 shrink-0 whitespace-nowrap px-3 py-1.5 text-xs lg:min-h-9 lg:px-2.5"
+      disabled={busy}
+      onClick={reset}
+    >
+      <Icon name="reset" className="size-3.5" />
+      <span>{saved ? 'New Receipt' : original ? 'Cancel' : 'Reset'}</span>
+    </button>
+  );
+
+  const saveButton = (
+    <button
+      form="receipt-form"
+      className="btn-primary min-h-10 flex-1 whitespace-nowrap px-3 py-1.5 text-xs font-semibold lg:min-h-9 lg:flex-none lg:shrink-0 lg:px-2.5"
+      disabled={!canSubmitSave}
+    >
+      <Icon name="save" className="size-3.5" />
+      <span>{saveLabel}</span>
+    </button>
+  );
+
+  const previewPanel = (
+    <>
+      <div className={`card p-2.5 lg:sticky lg:z-10 ${admin ? 'lg:top-28' : 'lg:top-18'}`}>
+        <ReceiptActions
+          r={saved}
+          oneRow
+          primaryActions={
+            <>
+              {resetButton}
+              {saveButton}
+            </>
+          }
+        />
+        {error && !confirm && <p className="alert mt-2" role="alert">{error}</p>}
+      </div>
+
+      {saved && (
+        <div className="card space-y-1 border-[#B6A369] bg-[#E2DCC7]/45 p-3.5" role="status">
+          <p className="font-semibold text-[#302B27]">
+            Receipt saved ({saved.receiptNumber}).
+          </p>
+          <p className="text-xs text-[#51463F]">
+            {receiptDate(saved.issuedAt)}, {receiptTime(saved.issuedAt)} IST ·{' '}
+            {saved.createdByName || saved.createdByUsername || 'Staff'}
+          </p>
+          <p className="text-xs">
+            <Link className="font-medium text-[#51463F] underline" href={`/?reissue=${saved.id}`}>
+              Correct &amp; reissue
+            </Link>
+          </p>
+        </div>
+      )}
+
+      <section
+        aria-label="Receipt Preview"
+        className="preview-stage overflow-x-auto rounded-2xl border border-[#DDD6C5] bg-stage px-3 py-4 sm:px-6 sm:py-6"
+      >
+        {saved && (
+          <p className="mb-4 flex items-center justify-center gap-2 text-center text-xs font-medium text-[#51463F]">
+            <span className="size-2 shrink-0 rounded-full bg-emerald-600" aria-hidden="true" />
+            {saved.receiptNumber}
+          </p>
+        )}
+        <div
+          data-width={(saved ?? draft).paperWidthMm ?? 100}
+          className={`receipt-sheet mx-auto w-fit transition-opacity ${!saved && !fresh && form.lines.length ? 'opacity-60' : ''}`}
+        >
+          <BnbReceipt r={saved ?? draft} />
+        </div>
+      </section>
+    </>
+  );
 
   const customerSummary = selectedMember
     ? `${selectedMember.memberCode} · ${selectedMember.name}`
@@ -830,8 +922,8 @@ function Editor({
     : 'None added';
 
   return (
-    <div className="grid items-start gap-6 pb-24 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:gap-6 lg:pb-0">
-      <div className={`min-w-0 space-y-3 ${view === 'preview' ? 'max-lg:hidden' : ''}`}>
+    <div className="grid items-start gap-6 pb-28 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:gap-6 lg:pb-0">
+      <div className="min-w-0 space-y-3">
         <form ref={formRef} id="receipt-form" onSubmit={review} className="space-y-3" noValidate>
           {original && !saved && (
             <div className="notice space-y-2">
@@ -1266,6 +1358,9 @@ function Editor({
               </div>
             </Panel>
           </fieldset>
+          {error && !confirm && view === 'edit' && (
+            <p className="alert lg:hidden" role="alert">{error}</p>
+          )}
         </form>
 
         <Panel
@@ -1357,94 +1452,75 @@ function Editor({
           )}
         </Panel>
 
-        <RecentReceipts refresh={saved?.id} />
+        {admin && <RecentReceipts refresh={saved?.id} />}
       </div>
 
-      {/* 6. Receipt Preview & Single-Row Actions */}
-      <aside ref={asideRef} className={`flex min-w-0 flex-col gap-3 lg:sticky ${view === 'edit' ? 'max-lg:hidden' : ''}`}>
-        <div className={`card p-2.5 lg:sticky lg:z-10 ${admin ? 'lg:top-28' : 'lg:top-18'}`}>
-          <ReceiptActions r={saved} oneRow>
-            <button
-              type="button"
-              className="btn min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs"
-              disabled={busy}
-              onClick={reset}
-            >
-              <Icon name="reset" className="size-3.5" />
-              <span>{saved ? 'New Receipt' : original ? 'Cancel' : 'Reset'}</span>
-            </button>
-            <button
-              form="receipt-form"
-              className="btn-primary min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs"
-              disabled={!canSubmitSave}
-            >
-              <Icon name="save" className="size-3.5" />
-              <span>{saveLabel}</span>
-            </button>
-          </ReceiptActions>
-          {error && !confirm && <p className="alert mt-2" role="alert">{error}</p>}
-        </div>
-
-        {saved && (
-          <div className="card space-y-1 border-[#B6A369] bg-[#E2DCC7]/45 p-3.5" role="status">
-            <p className="font-semibold text-[#302B27]">
-              Receipt saved ({saved.receiptNumber}).
-            </p>
-            <p className="text-xs text-[#51463F]">
-              {receiptDate(saved.issuedAt)}, {receiptTime(saved.issuedAt)} IST · {saved.createdByUsername || 'Staff'}
-            </p>
-            <p className="text-xs">
-              <Link className="font-medium text-[#51463F] underline" href={`/?reissue=${saved.id}`}>
-                Correct &amp; reissue
-              </Link>
-            </p>
-          </div>
-        )}
-
-        <section
-          aria-label="Receipt Preview"
-          className="preview-stage rounded-2xl border border-[#DDD6C5] bg-stage px-3 py-4 sm:px-6 sm:py-6"
-        >
-          {saved && (
-            <p className="mb-4 flex items-center justify-center gap-2 text-center text-xs font-medium text-[#51463F]">
-              <span className="size-2 shrink-0 rounded-full bg-emerald-600" aria-hidden="true" />
-              {saved.receiptNumber}
-            </p>
-          )}
-          <div
-            data-width={(saved ?? draft).paperWidthMm ?? 100}
-            className={`receipt-sheet mx-auto w-fit transition-opacity ${!saved && !fresh && form.lines.length ? 'opacity-60' : ''}`}
-          >
-            <BnbReceipt r={saved ?? draft} />
-          </div>
-        </section>
+      {/* Desktop side-by-side Receipt Preview & Actions */}
+      <aside ref={asideRef} className="hidden min-w-0 flex-col gap-3 lg:sticky lg:flex">
+        {previewPanel}
       </aside>
 
-      {/* Mobile Edit / Preview switcher */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#DDD6C5] bg-white/95 p-2 backdrop-blur lg:hidden">
-        <div className="mx-auto grid max-w-md grid-cols-2 gap-1.5 rounded-lg bg-[#F1F0E9] p-1">
-          {(['edit', 'preview'] as const).map((v) => {
-            const total = v === 'preview' && !saved && current && (
-              <span className="block text-xs font-normal opacity-80">{inr(current.total)}</span>
-            );
-            return (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={view === v}
-                onClick={() => show(v)}
-                className={`flex min-h-11 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${
-                  view === v ? 'bg-[#51463F] text-white shadow-xs' : 'text-[#51463F]'
-                }`}
-              >
-                <Icon name={v === 'edit' ? 'edit' : 'preview'} />
-                <span className="text-left leading-tight">
-                  {v === 'edit' ? 'Edit' : 'Preview'}
-                  {total}
-                </span>
-              </button>
-            );
-          })}
+      {/* Mobile full-screen Receipt Preview modal */}
+      {view === 'preview' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Receipt Preview"
+          className="fixed inset-0 z-40 flex flex-col bg-[#F1F0E9] lg:hidden print:static print:block"
+        >
+          <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-[#DDD6C5] bg-[#E2DCC7] px-3 py-2 print:hidden">
+            <button
+              type="button"
+              className="btn min-h-9 border-[#C9BD96] bg-white px-2.5 py-1 text-xs font-medium text-[#302B27]"
+              onClick={() => show('edit')}
+            >
+              &larr; Back to Edit
+            </button>
+            <span className="truncate text-sm font-semibold text-[#302B27]">
+              {saved ? saved.receiptNumber : 'Receipt Preview'}
+            </span>
+            <button
+              type="button"
+              className="grid size-9 shrink-0 place-items-center rounded-lg text-[#51463F] hover:bg-white/60"
+              aria-label="Close preview"
+              onClick={() => show('edit')}
+            >
+              <Icon name="remove" />
+            </button>
+          </div>
+          <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 pb-8">
+            {previewPanel}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile fixed bottom bar: compact total, Save Receipt, and Preview Receipt */}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#DDD6C5] bg-white/95 px-3 py-2.5 shadow-[0_-4px_12px_rgb(0_0_0/0.06)] backdrop-blur lg:hidden print:hidden">
+        <div className="mx-auto flex max-w-lg items-center gap-2">
+          <div className="min-w-0 flex-1 leading-tight">
+            <span className="block text-[10px] font-medium tracking-wide text-[#6E654E] uppercase">
+              {saved ? 'Saved' : 'Total'}
+            </span>
+            <span className="block truncate text-sm font-bold tabular-nums text-[#302B27]">
+              {saved ? inr(saved.total) : current ? inr(current.total) : '₹0.00'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn min-h-11 shrink-0 px-3 py-2 text-xs font-semibold text-[#302B27]"
+            onClick={() => show('preview')}
+          >
+            <Icon name="preview" className="size-4" />
+            <span>Preview</span>
+          </button>
+          <button
+            form="receipt-form"
+            className="btn-primary min-h-11 shrink-0 px-3.5 py-2 text-xs font-semibold"
+            disabled={!canSubmitSave}
+          >
+            <Icon name="save" className="size-4" />
+            <span>{saved ? 'Saved' : busy && !confirm ? 'Saving…' : 'Save'}</span>
+          </button>
         </div>
       </div>
 

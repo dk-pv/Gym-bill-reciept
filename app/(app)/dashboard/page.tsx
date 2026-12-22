@@ -150,7 +150,10 @@ export default function DashboardPage() {
                       <td className="px-4 py-3 text-xs text-[#51463F]">
                         {PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod}
                       </td>
-                      <td className="px-4 py-3 text-xs text-[#51463F]">{r.createdByUsername || 'Front desk'}</td>
+                      <td className="px-4 py-3 text-xs text-[#51463F]">
+                        {r.createdByName || r.createdByUsername || '-'}
+                        {r.createdByRole ? ` (${r.createdByRole})` : ''}
+                      </td>
                       <td className="px-4 py-3 text-xs text-[#6E654E]">
                         {receiptDate(r.issuedAt)} · {receiptTime(r.issuedAt)}
                       </td>
@@ -186,7 +189,7 @@ export default function DashboardPage() {
                     {r.memberCode ? ` · ${r.memberCode}` : ''}
                   </p>
                   <p className="text-xs text-[#6E654E]">
-                    {PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod} · {r.createdByUsername || 'Front desk'} ·{' '}
+                    {PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod} · {r.createdByName || r.createdByUsername || '-'} ·{' '}
                     {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}
                   </p>
                 </li>

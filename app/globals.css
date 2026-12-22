@@ -184,16 +184,16 @@ body {
   container-type: inline-size;
 }
 @container (max-width: 17rem) {
-  .preview-stage .receipt-sheet[data-width='80'] { zoom: 0.72; }
+  .preview-stage .receipt-sheet[data-width='80'] { zoom: 0.82; }
   .preview-stage .receipt-sheet,
-  .preview-stage .receipt-sheet[data-width='100'] { zoom: 0.6; }
-  .preview-stage .receipt-sheet[data-width='120'] { zoom: 0.5; }
+  .preview-stage .receipt-sheet[data-width='100'] { zoom: 0.68; }
+  .preview-stage .receipt-sheet[data-width='120'] { zoom: 0.56; }
 }
 @container (17rem < width <= 20.5rem) {
-  .preview-stage .receipt-sheet[data-width='80'] { zoom: 0.86; }
+  .preview-stage .receipt-sheet[data-width='80'] { zoom: 0.94; }
   .preview-stage .receipt-sheet,
-  .preview-stage .receipt-sheet[data-width='100'] { zoom: 0.7; }
-  .preview-stage .receipt-sheet[data-width='120'] { zoom: 0.58; }
+  .preview-stage .receipt-sheet[data-width='100'] { zoom: 0.78; }
+  .preview-stage .receipt-sheet[data-width='120'] { zoom: 0.64; }
 }
 @container (20.5rem < width <= 25rem) {
   .preview-stage .receipt-sheet[data-width='100'] { zoom: 0.84; }

@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { BnbReceipt } from '@/components/bnb-receipt';
 import { useConfirm } from '@/components/confirm-provider';
@@ -22,10 +23,17 @@ const PAYMENT_LABEL: Record<string, string> = {
 };
 
 export default function AllReceiptsPage() {
-  const { admin, loading: authLoading, openLogin } = useAuth();
-  const [q, setQ] = useState(() =>
-    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') ?? '' : '',
+  return (
+    <Suspense fallback={<ListSkeleton />}>
+      <AllReceiptsInner />
+    </Suspense>
   );
+}
+
+function AllReceiptsInner() {
+  const { admin, loading: authLoading, openLogin } = useAuth();
+  const searchParams = useSearchParams();
+  const [q, setQ] = useState(() => searchParams.get('q') ?? '');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | ''>('');
@@ -257,7 +265,9 @@ export default function AllReceiptsPage() {
                         {r.memberCode ? ` · ${r.memberCode}` : ''}
                       </p>
                       <p className="text-xs text-[#6E654E]">
-                        {PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod} · {r.createdByUsername || 'Front desk'}
+                        {PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod} ·{' '}
+                        {r.createdByName || r.createdByUsername || '-'}
+                        {r.createdByRole ? ` (${r.createdByRole})` : ''}
                       </p>
                       <p className="text-xs text-[#6E654E]">
                         {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}
@@ -326,7 +336,16 @@ function ReceiptTableRows({
         </td>
         <td className="px-4 py-3 font-semibold tabular-nums text-[#302B27]">{inr(r.total)}</td>
         <td className="px-4 py-3 text-xs text-[#51463F]">{PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod}</td>
-        <td className="px-4 py-3 text-xs text-[#51463F]">{r.createdByUsername || 'Front desk'}</td>
+        <td className="px-4 py-3 text-xs text-[#51463F]">
+          <span className="font-medium text-[#302B27]">
+            {r.createdByName || r.createdByUsername || '-'}
+          </span>
+          {r.createdByRole && (
+            <span className="ml-1.5 chip bg-[#F1F0E9] px-1.5 py-0 text-[10px] text-[#6E654E]">
+              {r.createdByRole}
+            </span>
+          )}
+        </td>
         <td className="px-4 py-3 text-xs text-[#6E654E]">{receiptDate(r.issuedAt)}</td>
         <td className="px-4 py-3 text-xs text-[#6E654E]">{receiptTime(r.issuedAt)}</td>
         <td className="px-4 py-3">
@@ -398,7 +417,10 @@ function SavedReceiptDetail({ id, onChanged }: { id: string; onChanged: () => vo
         <div className="grid gap-2 rounded-lg border border-[#DDD6C5] bg-white p-3 text-xs sm:grid-cols-2">
           <div>
             <span className="text-[#6E654E]">Created by:</span>{' '}
-            <strong className="text-[#302B27]">{r.createdByUsername || 'Front desk'}</strong>
+            <strong className="text-[#302B27]">
+              {r.createdByName || r.createdByUsername || '-'}
+              {r.createdByRole ? ` (${r.createdByRole})` : ''}
+            </strong>
           </div>
           <div>
             <span className="text-[#6E654E]">Saved (IST):</span>{' '}

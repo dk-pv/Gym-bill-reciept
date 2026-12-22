@@ -112,7 +112,10 @@ function sampleReceipt(s: GymSettings): Receipt {
 
 export default function AdminSettingsPage() {
   const { admin, loading: authLoading, openLogin } = useAuth();
-  const settings = useApi(() => api.getSettings(), 'admin-settings');
+  const settings = useApi(
+    () => (admin ? api.getSettings() : Promise.resolve(null)),
+    admin ? 'admin-settings' : '',
+  );
   const [tab, setTab] = useState<SettingsTab>('business');
 
   if (authLoading) return <DetailSkeleton />;

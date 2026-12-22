@@ -28,10 +28,13 @@ function download(blob: Blob, name: string) {
 export function ReceiptActions({
   r,
   oneRow = false,
+  primaryActions,
   children,
 }: {
   r: Receipt | null;
   oneRow?: boolean;
+  /** Optional Reset / Save controls rendered first on desktop row and as a prominent top row on mobile. */
+  primaryActions?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   const toast = useToast();
@@ -54,6 +57,7 @@ export function ReceiptActions({
     try {
       const pdf = await api.receiptPdf(r.id);
       download(pdf, pdfName);
+      void api.logReceiptAction(r.id, 'RECEIPT_DOWNLOADED').catch(() => undefined);
       setNotice('PDF downloaded.');
       toast.success('PDF downloaded.');
     } catch (e) {
@@ -71,57 +75,103 @@ export function ReceiptActions({
     flushSync(() => setPrinting(true));
     await document.fonts.ready;
     window.addEventListener('afterprint', () => setPrinting(false), { once: true });
+    void api.logReceiptAction(r.id, 'RECEIPT_PRINTED').catch(() => undefined);
     window.print();
   }
 
   const hint = isSaved ? undefined : 'Save the receipt first to enable these actions.';
-  const btnCls = oneRow ? 'btn min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs' : 'btn';
+  const btnCls = oneRow
+    ? 'btn min-h-10 min-w-0 justify-center px-2 py-1.5 text-xs whitespace-nowrap lg:min-h-9 lg:shrink-0 lg:px-2.5'
+    : 'btn';
 
   return (
     <div className="space-y-1.5">
-      <div
-        className={
-          oneRow
-            ? 'flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5'
-            : 'flex flex-wrap items-center gap-2'
-        }
-      >
-        {children}
-        <button
-          type="button"
-          className={btnCls}
-          aria-label="Download PDF"
-          title={hint}
-          disabled={!isSaved || busy}
-          onClick={downloadPdf}
-        >
-          <Icon name="download" className={oneRow ? 'size-3.5' : 'size-4'} />
-          <span>Download PDF</span>
-        </button>
-        <button
-          type="button"
-          className={btnCls}
-          title={hint}
-          disabled={!isSaved || busy}
-          onClick={print}
-        >
-          <Icon name="print" className={oneRow ? 'size-3.5' : 'size-4'} />
-          <span>Print</span>
-        </button>
-        <button
-          type="button"
-          className={btnCls}
-          title={hint}
-          disabled={!isSaved || busy}
-          onClick={() => {
-            setNotice(undefined);
-            setSharing(true);
-          }}
-        >
-          <Icon name="chat" className={oneRow ? 'size-3.5' : 'size-4'} />
-          <span>WhatsApp</span>
-        </button>
-      </div>
+      {oneRow ? (
+        <div className="flex flex-col gap-1.5 lg:flex-row lg:flex-nowrap lg:items-center lg:gap-1.5">
+          {primaryActions && (
+            <div className="flex items-center gap-1.5 lg:contents">{primaryActions}</div>
+          )}
+          <div className="grid grid-cols-3 gap-1.5 lg:contents">
+            {children}
+            <button
+              type="button"
+              className={btnCls}
+              aria-label="Download PDF"
+              title={hint}
+              disabled={!isSaved || busy}
+              onClick={downloadPdf}
+            >
+              <Icon name="download" className="size-3.5" />
+              <span className="truncate">
+                <span className="sm:hidden">PDF</span>
+                <span className="hidden sm:inline">Download PDF</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className={btnCls}
+              title={hint}
+              disabled={!isSaved || busy}
+              onClick={print}
+            >
+              <Icon name="print" className="size-3.5" />
+              <span className="truncate">Print</span>
+            </button>
+            <button
+              type="button"
+              className={btnCls}
+              title={hint}
+              disabled={!isSaved || busy}
+              onClick={() => {
+                setNotice(undefined);
+                setSharing(true);
+              }}
+            >
+              <Icon name="chat" className="size-3.5" />
+              <span className="truncate">WhatsApp</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {primaryActions}
+          {children}
+          <button
+            type="button"
+            className={btnCls}
+            aria-label="Download PDF"
+            title={hint}
+            disabled={!isSaved || busy}
+            onClick={downloadPdf}
+          >
+            <Icon name="download" className="size-4" />
+            <span>Download PDF</span>
+          </button>
+          <button
+            type="button"
+            className={btnCls}
+            title={hint}
+            disabled={!isSaved || busy}
+            onClick={print}
+          >
+            <Icon name="print" className="size-4" />
+            <span>Print</span>
+          </button>
+          <button
+            type="button"
+            className={btnCls}
+            title={hint}
+            disabled={!isSaved || busy}
+            onClick={() => {
+              setNotice(undefined);
+              setSharing(true);
+            }}
+          >
+            <Icon name="chat" className="size-4" />
+            <span>WhatsApp</span>
+          </button>
+        </div>
+      )}
 
       {!isSaved && (
         <p className="text-xs font-medium text-[#6E654E]" role="note">

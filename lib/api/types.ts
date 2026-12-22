@@ -27,14 +27,80 @@ export type MemberStatus = 'ACTIVE' | 'INACTIVE' | 'EXPIRED' | 'ARCHIVED';
 export type MemberGender = 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY';
 export type MemberIdYearMode = 'NONE' | 'CALENDAR_YEAR' | 'FINANCIAL_YEAR';
 
-export type AdminRole = 'ADMIN';
+export type AdminRole = 'ADMIN' | 'STAFF';
 export type AssetKind = 'LOGO' | 'HEADER_IMAGE' | 'RECEIPT_ASSET';
 
 export interface AdminUser {
   id: string;
   username: string;
+  fullName?: string | null;
   email: string | null;
+  mobile?: string | null;
   role: AdminRole;
+  active?: boolean;
+  lastLoginAt?: string | null;
+}
+
+export interface StaffMember {
+  id: string;
+  username: string;
+  fullName: string;
+  email: string | null;
+  mobile: string | null;
+  role: 'STAFF';
+  active: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  receiptCount: number;
+}
+
+export interface CreateStaffInput {
+  fullName: string;
+  username: string;
+  mobile?: string;
+  password: string;
+  confirmPassword: string;
+  active?: boolean;
+}
+
+export interface UpdateStaffInput {
+  fullName?: string;
+  username?: string;
+  mobile?: string | null;
+}
+
+export interface StaffPage {
+  data: StaffMember[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface AuditLogItem {
+  id: string;
+  actorId: string | null;
+  actorName: string | null;
+  actorRole: AdminRole | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  summary: string;
+  createdAt: string;
+}
+
+export interface AuditLogPage {
+  data: AuditLogItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface StaffDetail extends StaffMember {
+  receipts: ReceiptSummary[];
+  activity: AuditLogItem[];
 }
 
 export interface UploadedAsset {
@@ -374,6 +440,8 @@ export interface Receipt extends Totals {
   reissuedAs: { id: string; receiptNumber: string } | null;
   createdByAdminId?: string | null;
   createdByUsername?: string | null;
+  createdByName?: string | null;
+  createdByRole?: AdminRole | null;
 }
 
 /** A row of the receipt history (GET /receipts or GET /admin/receipts). */
@@ -390,6 +458,8 @@ export type ReceiptSummary = Pick<
   | 'paymentMethod'
   | 'createdByAdminId'
   | 'createdByUsername'
+  | 'createdByName'
+  | 'createdByRole'
 > & {
   membershipType?: string | null;
   subtotal?: Money;

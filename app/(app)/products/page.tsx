@@ -9,7 +9,10 @@ import { useApi } from '@/lib/use-api';
 
 export default function ProductsPage() {
   const { admin, loading: authLoading, openLogin } = useAuth();
-  const settings = useApi(() => api.getSettings(), 'products-settings');
+  const settings = useApi(
+    () => (admin ? api.getSettings() : Promise.resolve(null)),
+    admin ? 'products-settings' : '',
+  );
 
   if (authLoading) return <ListSkeleton />;
 

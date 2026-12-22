@@ -3,10 +3,12 @@ import type {
   AdminReceiptsPage,
   AdminUser,
   AssetKind,
+  AuditLogPage,
   BillingMember,
   BillingMemberInput,
   CatalogueItem,
   CatalogueItemInput,
+  CreateStaffInput,
   GymSettings,
   GymSettingsInput,
   Member,
@@ -25,6 +27,10 @@ import type {
   ReceiptInput,
   ReceiptStatus,
   ReceiptSummary,
+  StaffDetail,
+  StaffMember,
+  StaffPage,
+  UpdateStaffInput,
   UploadedAsset,
 } from './types';
 
@@ -209,6 +215,31 @@ export const api = {
   removeAsset: (kind: AssetKind) => request<{ ok: boolean }>(`/admin/assets/${kind}`, { method: 'DELETE' }),
   fonts: () => request<{ mixcaseInstalled: boolean }>('/fonts'),
   getAdminDashboard: () => request<AdminDashboard>('/admin/dashboard'),
+
+  listStaff: (params?: { q?: string; page?: number; pageSize?: number }) =>
+    request<StaffPage>(`/admin/staff${q(params ?? {})}`),
+  getStaff: (id: string) => request<StaffDetail>(`/admin/staff/${id}`),
+  createStaff: (input: CreateStaffInput) =>
+    request<StaffMember>('/admin/staff', { method: 'POST', json: input }),
+  updateStaff: (id: string, input: UpdateStaffInput) =>
+    request<StaffMember>(`/admin/staff/${id}`, { method: 'PATCH', json: input }),
+  activateStaff: (id: string) =>
+    request<StaffMember>(`/admin/staff/${id}/activate`, { method: 'POST' }),
+  deactivateStaff: (id: string) =>
+    request<StaffMember>(`/admin/staff/${id}/deactivate`, { method: 'POST' }),
+  resetStaffPassword: (id: string, password: string, confirmPassword: string) =>
+    request<{ ok: boolean }>(`/admin/staff/${id}/reset-password`, {
+      method: 'POST',
+      json: { password, confirmPassword },
+    }),
+
+  listAuditLogs: (params?: { actorId?: string; action?: string; page?: number; pageSize?: number }) =>
+    request<AuditLogPage>(`/admin/audit${q(params ?? {})}`),
+  logReceiptAction: (receiptId: string, action: 'RECEIPT_DOWNLOADED' | 'RECEIPT_PRINTED') =>
+    request<{ ok: boolean }>('/audit/receipt-action', {
+      method: 'POST',
+      json: { receiptId, action },
+    }),
 
   listPlans: () => request<MembershipPlan[]>('/plans'),
   listAdminPlans: (includeInactive = true, includeArchived = true) =>

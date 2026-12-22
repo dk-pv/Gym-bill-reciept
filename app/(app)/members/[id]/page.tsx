@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { useConfirm } from '@/components/confirm-provider';
 import { Icon } from '@/components/icon';
@@ -34,6 +34,14 @@ const STATUS_STYLE: Record<MemberStatus, string> = {
 type Tab = 'profile' | 'history' | 'receipts';
 
 export default function MemberDetailPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <MemberDetailInner />
+    </Suspense>
+  );
+}
+
+function MemberDetailInner() {
   const params = useParams<{ id: string }>();
   const id = params?.id ?? '';
   const { admin, loading: authLoading, openLogin } = useAuth();
