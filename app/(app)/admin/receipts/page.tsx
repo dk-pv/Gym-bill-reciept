@@ -11,7 +11,7 @@ import { ReceiptActions } from '@/components/receipt-actions';
 import { ListSkeleton } from '@/components/skeletons';
 import { api } from '@/lib/api/client';
 import type { PaymentMethod, ReceiptStatus, ReceiptSummary } from '@/lib/api/types';
-import { inr, receiptDate, receiptTime } from '@/lib/format';
+import { inr, ptMoney, receiptDate, receiptTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 
@@ -435,6 +435,37 @@ function SavedReceiptDetail({ id, onChanged }: { id: string; onChanged: () => vo
             <strong className="text-[#302B27]">{r.paperWidthMm ?? 100} mm</strong>
           </div>
         </div>
+
+        {r.items
+          .filter((item) => item.ptSections && item.ptDurationMonths && item.ptRatePerSection)
+          .map((item) => (
+            <div
+              key={item.id}
+              className="rounded-lg border border-[#C9BD96] bg-[#E2DCC7]/35 p-3 text-xs text-[#302B27]"
+            >
+              <p className="mb-1 font-semibold uppercase">{item.name}</p>
+              <dl className="grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#6E654E]">Sections</dt>
+                  <dd className="font-medium tabular-nums">{item.ptSections}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#6E654E]">Duration</dt>
+                  <dd className="font-medium">
+                    {item.ptDurationMonths} {item.ptDurationMonths === 1 ? 'Month' : 'Months'}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#6E654E]">Rate per Section</dt>
+                  <dd className="font-medium tabular-nums">{ptMoney(item.ptRatePerSection!)}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#6E654E]">Total</dt>
+                  <dd className="font-semibold tabular-nums">{ptMoney(item.amount)}</dd>
+                </div>
+              </dl>
+            </div>
+          ))}
 
         <ReceiptActions r={r}>
           {!r.reissuedAs && (

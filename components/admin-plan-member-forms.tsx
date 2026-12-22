@@ -9,9 +9,8 @@ import type {
   MemberIdYearMode,
   MembershipPlan,
   PaperWidthMm,
-  PricingType,
 } from '@/lib/api/types';
-import { inr } from '@/lib/format';
+import { inr, ptMoney } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
 import { useConfirm } from './confirm-provider';
 import { Icon } from './icon';
@@ -312,7 +311,6 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
   const [description, setDescription] = useState('');
   const [durationValue, setDurationValue] = useState('1');
   const [durationUnit, setDurationUnit] = useState<DurationUnit>('MONTHS');
-  const [pricingType, setPricingType] = useState<PricingType>('FIXED');
   const [price, setPrice] = useState('');
   const [displayOrder, setDisplayOrder] = useState('0');
   const [busy, setBusy] = useState(false);
@@ -325,7 +323,6 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
     setDescription('');
     setDurationValue('1');
     setDurationUnit('MONTHS');
-    setPricingType('FIXED');
     setPrice('');
     setDisplayOrder('0');
     setError(undefined);
@@ -338,7 +335,6 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
     setDescription(p.description ?? '');
     setDurationValue(String(p.durationValue));
     setDurationUnit(p.durationUnit);
-    setPricingType(p.pricingType);
     setPrice(p.price);
     setDisplayOrder(String(p.displayOrder));
     setError(undefined);
@@ -352,9 +348,9 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
       return setError('Plan code must be 2–30 uppercase letters, numbers, - or _.');
     }
     if (!trimmedName) return setError('Plan name is required.');
-    const resolvedPrice = pricingType === 'VARIABLE' ? (price.trim() || '0') : price.trim();
-    if (pricingType === 'FIXED' && (!resolvedPrice || Number(resolvedPrice) <= 0)) {
-      return setError('Fixed plans require a price above ₹0.');
+    const resolvedPrice = price.trim();
+    if (!resolvedPrice || Number(resolvedPrice) <= 0) {
+      return setError('Price must be above ₹0.');
     }
 
     setBusy(true);
@@ -366,7 +362,7 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
         description: description.trim() || undefined,
         durationValue: Math.max(1, Number(durationValue) || 1),
         durationUnit,
-        pricingType,
+        pricingType: editing ? editing.pricingType : ('FIXED' as const),
         price: resolvedPrice,
         displayOrder: Math.max(0, Number(displayOrder) || 0),
       };
@@ -432,18 +428,38 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
     }
   }
 
-  const visiblePlans = (plans.data ?? []).filter((p) => (showArchived ? true : !p.archivedAt));
+  const allPlans = plans.data ?? [];
+  const ptPlan =
+    allPlans.find((p) => p.planCode === 'PT' || p.pricingType === 'VARIABLE') ?? null;
+  const visiblePlans = allPlans.filter(
+    (p) => p.id !== ptPlan?.id && (showArchived ? true : !p.archivedAt),
+  );
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-slate-600">
-        Configure membership plans, fixed or trainer-variable pricing, and durations. Price updates affect future bills only.
-      </p>
+    <div className="space-y-5">
+      {ptPlan && (
+        <PersonalTrainingConfigCard
+          key={`${ptPlan.id}:${ptPlan.price}:${ptPlan.active}:${ptPlan.updatedAt}`}
+          plan={ptPlan}
+          onSaved={() => {
+            setReloadKey((n) => n + 1);
+            onChanged?.();
+          }}
+        />
+      )}
 
-      <form className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-12" onSubmit={savePlan}>
+      <div className="space-y-4">
+        <div className="space-y-0.5">
+          <h3 className="text-sm font-semibold text-[#302B27]">Membership Plans</h3>
+          <p className="text-xs text-[#6E654E]">
+            Fixed-price plans and durations. Updates apply to future receipts only.
+          </p>
+        </div>
+
+      <form className="grid gap-3 rounded-xl border border-[#DDD6C5] bg-[#F1F0E9]/60 p-3.5 sm:grid-cols-12" onSubmit={savePlan}>
         <div className="sm:col-span-4">
           <label className="label" htmlFor="plan-name">{editing ? 'Edit plan name *' : 'Plan name *'}</label>
-          <input id="plan-name" className="input" required maxLength={120} placeholder="Monthly" value={name} onChange={(e) => setName(e.target.value)} />
+          <input id="plan-name" className="input" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="sm:col-span-3">
           <label className="label" htmlFor="plan-code">Plan code *</label>
@@ -452,7 +468,6 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
             className="input uppercase"
             required
             maxLength={30}
-            placeholder="MONTHLY"
             value={planCode}
             onChange={(e) => setPlanCode(e.target.value.toUpperCase())}
           />
@@ -480,22 +495,12 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
         </div>
 
         <div className="sm:col-span-3">
-          <label className="label" htmlFor="plan-ptype">Pricing type *</label>
-          <select id="plan-ptype" className="input" value={pricingType} onChange={(e) => setPricingType(e.target.value as PricingType)}>
-            <option value="FIXED">Fixed</option>
-            <option value="VARIABLE">Variable (trainer-based)</option>
-          </select>
-        </div>
-        <div className="sm:col-span-3">
-          <label className="label" htmlFor="plan-price">
-            {pricingType === 'VARIABLE' ? 'Default / min price (₹)' : 'Price (₹) *'}
-          </label>
+          <label className="label" htmlFor="plan-price">Price (₹) *</label>
           <input
             id="plan-price"
-            className="input"
+            className="input tabular-nums"
             inputMode="decimal"
-            required={pricingType === 'FIXED'}
-            placeholder={pricingType === 'VARIABLE' ? '0' : '4000'}
+            required
             value={price}
             onChange={(e) => setPrice(e.target.value)}
           />
@@ -512,9 +517,9 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
             onChange={(e) => setDisplayOrder(e.target.value)}
           />
         </div>
-        <div className="sm:col-span-4">
+        <div className="sm:col-span-7">
           <label className="label" htmlFor="plan-desc">Description</label>
-          <input id="plan-desc" className="input" maxLength={300} placeholder="Optional plan description" value={description} onChange={(e) => setDescription(e.target.value)} />
+          <input id="plan-desc" className="input" maxLength={300} value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
 
         {error && <p className="alert sm:col-span-12" role="alert">{error}</p>}
@@ -597,6 +602,125 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
           ))}
         </ul>
       )}
+      </div>
     </div>
+  );
+}
+
+function PersonalTrainingConfigCard({
+  plan,
+  onSaved,
+}: {
+  plan: MembershipPlan;
+  onSaved: () => void;
+}) {
+  const toast = useToast();
+  const [rate, setRate] = useState(Number(plan.price) > 0 ? plan.price : '');
+  const [active, setActive] = useState(plan.active && !plan.archivedAt);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const validRate = /^\d{1,10}(\.\d{1,2})?$/.test(rate.trim()) && Number(rate.trim()) > 0;
+  const exampleTotal = validRate ? String(Number(rate.trim()) * 10) : null;
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = rate.trim();
+    if (trimmed && (!/^\d{1,10}(\.\d{1,2})?$/.test(trimmed) || Number(trimmed) <= 0)) {
+      return setError('Price per section must be greater than ₹0.');
+    }
+    if (active && (!trimmed || Number(trimmed) <= 0)) {
+      return setError('Enter a price per section before activating Personal Training.');
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.updatePlan(plan.id, {
+        ...(trimmed ? { price: trimmed } : {}),
+        active,
+      });
+      toast.success('Personal Training settings saved.');
+      onSaved();
+    } catch (err) {
+      const msg = errorMessage(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={save}
+      className="space-y-3 rounded-xl border border-[#C9BD96] bg-[#E2DCC7]/40 p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-[#302B27]">Personal Training</h3>
+          <p className="text-xs text-[#6E654E]">
+            Fixed rate per section. Duration (1–12 months) is informational only and does not change the total.
+          </p>
+        </div>
+        <span
+          className={`chip ${
+            active && validRate
+              ? 'bg-emerald-100 text-emerald-800'
+              : 'bg-[#E2DCC7] text-[#51463F]'
+          }`}
+        >
+          {active && validRate ? 'Active' : active ? 'Rate required' : 'Inactive'}
+        </span>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
+        <div className="sm:col-span-5">
+          <label className="label" htmlFor="pt-rate-per-section">
+            Price per section (₹) *
+          </label>
+          <input
+            id="pt-rate-per-section"
+            className="input tabular-nums"
+            inputMode="decimal"
+            value={rate}
+            onChange={(e) => {
+              setRate(e.target.value);
+              setError(undefined);
+            }}
+          />
+        </div>
+        <div className="sm:col-span-4">
+          <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-[#DDD6C5] bg-white px-3 text-sm font-medium text-[#302B27]">
+            <input
+              type="checkbox"
+              checked={active}
+              onChange={(e) => {
+                setActive(e.target.checked);
+                setError(undefined);
+              }}
+            />
+            Active for billing
+          </label>
+        </div>
+        <div className="sm:col-span-3">
+          <button type="submit" className="btn-primary w-full" disabled={busy}>
+            <Icon name="save" className="size-4" />
+            {busy ? 'Saving…' : 'Save rate'}
+          </button>
+        </div>
+      </div>
+
+      {exampleTotal && (
+        <p className="text-xs text-[#51463F] tabular-nums">
+          Example: 10 sections &times; {ptMoney(rate.trim())} ={' '}
+          <strong>{ptMoney(exampleTotal)}</strong>
+        </p>
+      )}
+      {error && (
+        <p className="alert" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }

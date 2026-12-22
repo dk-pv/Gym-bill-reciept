@@ -45,3 +45,40 @@ export function upiIdProblem(value: string): string | undefined {
 /** An item as on the reference receipt: "2 x PERSONAL TRAINING @ ₹10000", or the name alone. */
 export const itemLabel = (name: string, quantity: number, unitPrice: string) =>
   quantity > 1 ? `${quantity} x ${name.toUpperCase()} @ ${itemMoney(unitPrice)}` : name.toUpperCase();
+
+const PT_INR_INT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
+const PT_INR_DEC = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Grouped Indian rupee amount for Personal Training detail lines (₹650, ₹6,500, ₹650.50). */
+export const ptMoney = (amount: string) => {
+  const n = Number(amount);
+  return Number.isInteger(n) ? `₹${PT_INR_INT.format(n)}` : `₹${PT_INR_DEC.format(n)}`;
+};
+
+/** Section-based Personal Training detail lines (matches receipt-pdf.ts). */
+export const ptDetailLines = (
+  ptSections?: number | null,
+  ptDurationMonths?: number | null,
+  ptRatePerSection?: string | null,
+  amount?: string | null,
+): string[] | null => {
+  if (!ptSections || !ptDurationMonths || !ptRatePerSection) return null;
+  const lines = [
+    `Sections: ${ptSections}`,
+    `Duration: ${ptDurationMonths} ${ptDurationMonths === 1 ? 'Month' : 'Months'}`,
+    `Rate per Section: ${ptMoney(ptRatePerSection)}`,
+  ];
+  if (amount !== undefined && amount !== null) {
+    lines.push(`Total: ${ptMoney(amount)}`);
+  }
+  return lines;
+};
+
+/** Compact single-line Personal Training summary for confirmations and history. */
+export const ptBreakdownLabel = (
+  ptSections?: number | null,
+  ptDurationMonths?: number | null,
+  ptRatePerSection?: string | null,
+): string | null => {
+  const lines = ptDetailLines(ptSections, ptDurationMonths, ptRatePerSection);
+  return lines ? lines.join(' · ') : null;
+};

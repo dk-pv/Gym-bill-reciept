@@ -43,6 +43,8 @@ import {
   displayCatalogueName,
   inr,
   isLegacyMembershipCatalogueItem,
+  ptBreakdownLabel,
+  ptMoney,
   receiptDate,
   receiptDay,
   receiptTime,
@@ -59,7 +61,8 @@ const money = (s: string) => (MONEY.test(s) ? s : undefined);
 interface FormLine {
   catalogueItemId: string;
   quantity: number;
-  unitPrice?: string;
+  ptSections?: number;
+  ptDurationMonths?: number;
 }
 
 interface Form {
@@ -68,8 +71,6 @@ interface Form {
   memberName: string;
   memberPhone: string;
   membershipPlanId: string;
-  membershipStart: string;
-  membershipEnd: string;
   lines: FormLine[];
   discount: string;
   paymentMethod: ActivePaymentMethod;
@@ -87,8 +88,6 @@ const EMPTY: Form = {
   memberName: '',
   memberPhone: '',
   membershipPlanId: '',
-  membershipStart: '',
-  membershipEnd: '',
   lines: [],
   discount: '',
   paymentMethod: 'CASH',
@@ -100,11 +99,8 @@ const EMPTY: Form = {
   reason: '',
 };
 
+const PT_MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
 const isPersonalTraining = (name: string) => name.toLowerCase().includes('personal training');
-
-function variableFeeErrorMessage(name: string): string {
-  return isPersonalTraining(name) ? 'Enter the Personal Training fee.' : `Enter the ${name} fee.`;
-}
 
 function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
   const fixedPlanIds = new Set(plans.filter((p) => p.pricingType === 'FIXED').map((p) => p.id));
@@ -118,13 +114,20 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
     memberName: r.memberName === 'Walk-in' || r.memberName === '-' ? '' : r.memberName,
     memberPhone: r.memberPhone ?? '',
     membershipPlanId: primaryPlanId,
-    membershipStart: r.membershipStart?.slice(0, 10) ?? '',
-    membershipEnd: r.membershipEnd?.slice(0, 10) ?? '',
-    lines: r.items.map((i) => ({
-      catalogueItemId: i.catalogueItemId,
-      quantity: variableCatIds.has(i.catalogueItemId) || isPersonalTraining(i.name) ? 1 : i.quantity,
-      unitPrice: i.unitPrice,
-    })),
+    lines: r.items.map((i) => {
+      const isVar = variableCatIds.has(i.catalogueItemId) || isPersonalTraining(i.name);
+      return isVar
+        ? {
+            catalogueItemId: i.catalogueItemId,
+            quantity: 1,
+            ptSections: i.ptSections ?? 1,
+            ptDurationMonths: i.ptDurationMonths ?? 1,
+          }
+        : {
+            catalogueItemId: i.catalogueItemId,
+            quantity: i.quantity,
+          };
+    }),
     discount: r.discount === '0' ? '' : r.discount,
     paymentMethod: r.paymentMethod === 'BANK_TRANSFER' ? 'CASH' : r.paymentMethod,
     amountReceived: r.paymentMethod === 'CASH' ? r.amountReceived : '',
@@ -143,10 +146,6 @@ function formWithMember(
 ): Form {
   const byCatId = new Map(catalogue.map((c) => [c.id, c]));
   const plan = m.membershipPlanId ? plans.find((p) => p.id === m.membershipPlanId) : undefined;
-  const start = m.membershipStartDate?.slice(0, 10) || (plan ? todayIst() : base.membershipStart);
-  const end =
-    m.membershipExpiryDate?.slice(0, 10) ||
-    (plan && start ? addPlanDuration(start, plan.durationValue, plan.durationUnit) : base.membershipEnd);
 
   let lines = base.lines;
   const fixedPlanIds = new Set(plans.filter((p) => p.pricingType === 'FIXED').map((p) => p.id));
@@ -172,7 +171,8 @@ function formWithMember(
             {
               catalogueItemId: plan.catalogueItemId,
               quantity: 1,
-              unitPrice: Number(plan.price) > 0 ? plan.price : '',
+              ptSections: 1,
+              ptDurationMonths: 1,
             },
           ];
     }
@@ -185,8 +185,6 @@ function formWithMember(
     memberName: m.name,
     memberPhone: m.mobile ?? '',
     membershipPlanId: nextMembershipPlanId,
-    membershipStart: start,
-    membershipEnd: end,
     lines,
   };
 }
@@ -425,16 +423,24 @@ function Editor({
   ]
     .join(', ')
     .slice(0, 60);
-  const derivedMembershipPlanId = selectedFixedPlan?.id ?? selectedVariablePlans[0]?.id ?? '';
+  const derivedMembershipPlanId = selectedFixedPlan?.id ?? '';
 
-  // Specific fee validation message per variable service (e.g. "Enter the Personal Training fee.").
+  // Validate configured rate, sections, and 1-12 month duration for Personal Training / variable services.
   const variableErrorsByCatId = new Map<string, string>();
   for (const l of form.lines) {
     const item = byId.get(l.catalogueItemId);
     if (item?.membershipPlan?.pricingType === 'VARIABLE') {
-      const raw = l.unitPrice?.trim() ?? '';
-      if (!MONEY.test(raw) || Number(raw) <= 0) {
-        variableErrorsByCatId.set(l.catalogueItemId, variableFeeErrorMessage(item.name));
+      if (Number(item.price) <= 0) {
+        variableErrorsByCatId.set(
+          l.catalogueItemId,
+          isPersonalTraining(item.name)
+            ? 'Personal Training rate is not configured.'
+            : `${item.name} rate is not configured.`,
+        );
+      } else if (!l.ptSections || l.ptSections < 1 || l.ptSections > 100) {
+        variableErrorsByCatId.set(l.catalogueItemId, 'Select number of sections.');
+      } else if (!l.ptDurationMonths || l.ptDurationMonths < 1 || l.ptDurationMonths > 12) {
+        variableErrorsByCatId.set(l.catalogueItemId, 'Select duration (1–12 months).');
       }
     }
   }
@@ -449,18 +455,27 @@ function Editor({
       ? {
           catalogueItemId: l.catalogueItemId,
           quantity: 1,
-          ...(l.unitPrice?.trim() && MONEY.test(l.unitPrice.trim())
-            ? { unitPrice: l.unitPrice.trim() }
-            : {}),
+          ptSections: l.ptSections ?? 1,
+          ptDurationMonths: l.ptDurationMonths ?? 1,
         }
       : { catalogueItemId: l.catalogueItemId, quantity: l.quantity };
   });
 
+  // Automatically calculate membership validity ONLY from fixed gym membership plans.
+  // Personal Training duration is informational only and never modifies membership validity.
+  const today = todayIst();
+  const derivedValidity = selectedFixedPlan
+    ? {
+        start: today,
+        end: addPlanDuration(
+          today,
+          selectedFixedPlan.durationValue,
+          selectedFixedPlan.durationUnit,
+        ),
+      }
+    : null;
+
   const phoneError = validateInternationalPhone(form.memberPhone);
-  const validityError =
-    form.membershipStart && form.membershipEnd && form.membershipEnd < form.membershipStart
-      ? 'Valid thru cannot be before start date.'
-      : undefined;
 
   const quoteInput = {
     items: quoteItems,
@@ -549,18 +564,12 @@ function Editor({
         ? f.lines.filter((l) => l.catalogueItemId !== prevPlan.catalogueItemId)
         : f.lines;
       if (!plan) {
-        const hasVariable = variablePlans.some((vp) =>
-          withoutPrev.some((l) => l.catalogueItemId === vp.catalogueItemId),
-        );
         return {
           ...f,
           membershipPlanId: '',
-          ...(hasVariable ? {} : { membershipStart: '', membershipEnd: '' }),
           lines: withoutPrev,
         };
       }
-      const start = f.membershipStart || todayIst();
-      const end = addPlanDuration(start, plan.durationValue, plan.durationUnit);
       const already = withoutPrev.some((l) => l.catalogueItemId === plan.catalogueItemId);
       const lines =
         byId.has(plan.catalogueItemId) && !already
@@ -569,8 +578,6 @@ function Editor({
       return {
         ...f,
         membershipPlanId: planId,
-        membershipStart: start,
-        membershipEnd: end,
         lines,
       };
     });
@@ -580,28 +587,20 @@ function Editor({
     setForm((f) => {
       const exists = f.lines.some((l) => l.catalogueItemId === plan.catalogueItemId);
       if (exists) {
-        const nextLines = f.lines.filter((l) => l.catalogueItemId !== plan.catalogueItemId);
-        const keepDates =
-          !!f.membershipPlanId ||
-          variablePlans.some((vp) => nextLines.some((l) => l.catalogueItemId === vp.catalogueItemId));
         return {
           ...f,
-          lines: nextLines,
-          ...(keepDates ? {} : { membershipStart: '', membershipEnd: '' }),
+          lines: f.lines.filter((l) => l.catalogueItemId !== plan.catalogueItemId),
         };
       }
-      const start = f.membershipStart || todayIst();
-      const end = f.membershipEnd || addPlanDuration(start, plan.durationValue, plan.durationUnit);
       return {
         ...f,
-        membershipStart: start,
-        membershipEnd: end,
         lines: [
           ...f.lines,
           {
             catalogueItemId: plan.catalogueItemId,
             quantity: 1,
-            unitPrice: Number(plan.price) > 0 ? plan.price : '',
+            ptSections: 1,
+            ptDurationMonths: 1,
           },
         ],
       };
@@ -659,12 +658,6 @@ function Editor({
       setError(phoneError);
       return;
     }
-    if (validityError) {
-      setServicesOpen(true);
-      flushSync(() => setView('edit'));
-      setError(validityError);
-      return;
-    }
     if (discountError) {
       flushSync(() => setView('edit'));
       setError(discountError);
@@ -718,8 +711,6 @@ function Editor({
       memberName: optional(form.memberName),
       memberCode: optional(form.memberCode),
       membershipType: optional(derivedMembershipType),
-      membershipStart: optional(form.membershipStart),
-      membershipEnd: optional(form.membershipEnd),
       memberPhone: optional(form.memberPhone),
       notes: original?.notes ?? undefined,
       ...quoteInput,
@@ -778,8 +769,8 @@ function Editor({
     memberCode: optional(form.memberCode) ?? null,
     memberPhone: optional(form.memberPhone) ?? null,
     membershipType: optional(derivedMembershipType) ?? null,
-    membershipStart: optional(form.membershipStart) ?? null,
-    membershipEnd: optional(form.membershipEnd) ?? null,
+    membershipStart: derivedValidity?.start ?? null,
+    membershipEnd: derivedValidity?.end ?? null,
     subtotal: shown?.subtotal ?? '0',
     discount: shown?.discount ?? '0',
     taxableAmount: shown?.taxableAmount ?? '0',
@@ -833,11 +824,11 @@ function Editor({
   const resetButton = (
     <button
       type="button"
-      className="btn min-h-10 shrink-0 whitespace-nowrap px-3 py-1.5 text-xs lg:min-h-9 lg:px-2.5"
+      className="btn min-h-10 shrink-0 whitespace-nowrap px-3 py-1.5 text-[11px] sm:text-xs lg:min-h-9 lg:px-2.5 lg:text-xs"
       disabled={busy}
       onClick={reset}
     >
-      <Icon name="reset" className="size-3.5" />
+      <Icon name="reset" className="size-3.5 shrink-0" />
       <span>{saved ? 'New Receipt' : original ? 'Cancel' : 'Reset'}</span>
     </button>
   );
@@ -845,11 +836,11 @@ function Editor({
   const saveButton = (
     <button
       form="receipt-form"
-      className="btn-primary min-h-10 flex-1 whitespace-nowrap px-3 py-1.5 text-xs font-semibold lg:min-h-9 lg:flex-none lg:shrink-0 lg:px-2.5"
+      className="btn-primary min-h-10 min-w-0 flex-1 whitespace-nowrap px-3 py-1.5 text-[11px] font-semibold sm:text-xs lg:min-h-9 lg:flex-none lg:shrink-0 lg:px-2.5 lg:text-xs"
       disabled={!canSubmitSave}
     >
-      <Icon name="save" className="size-3.5" />
-      <span>{saveLabel}</span>
+      <Icon name="save" className="size-3.5 shrink-0" />
+      <span className="truncate">{saveLabel}</span>
     </button>
   );
 
@@ -870,7 +861,7 @@ function Editor({
       </div>
 
       {saved && (
-        <div className="card space-y-1 border-[#B6A369] bg-[#E2DCC7]/45 p-3.5" role="status">
+        <div className="card space-y-1.5 border-[#B6A369] bg-[#E2DCC7]/45 p-3.5" role="status">
           <p className="font-semibold text-[#302B27]">
             Receipt saved ({saved.receiptNumber}).
           </p>
@@ -878,6 +869,23 @@ function Editor({
             {receiptDate(saved.issuedAt)}, {receiptTime(saved.issuedAt)} IST ·{' '}
             {saved.createdByName || saved.createdByUsername || 'Staff'}
           </p>
+          {saved.items
+            .filter((item) => item.ptSections && item.ptDurationMonths && item.ptRatePerSection)
+            .map((item) => (
+              <div
+                key={item.id}
+                className="rounded-lg border border-[#C9BD96] bg-white/80 px-2.5 py-2 text-xs text-[#302B27]"
+              >
+                <p className="font-semibold uppercase">{item.name}</p>
+                <p>Sections: {item.ptSections}</p>
+                <p>
+                  Duration: {item.ptDurationMonths}{' '}
+                  {item.ptDurationMonths === 1 ? 'Month' : 'Months'}
+                </p>
+                <p>Rate per Section: {ptMoney(item.ptRatePerSection!)}</p>
+                <p className="font-semibold">Total: {ptMoney(item.amount)}</p>
+              </div>
+            ))}
           <p className="text-xs">
             <Link className="font-medium text-[#51463F] underline" href={`/?reissue=${saved.id}`}>
               Correct &amp; reissue
@@ -906,7 +914,7 @@ function Editor({
     </>
   );
 
-  const customerSummary = selectedMember
+  const clientSummary = selectedMember
     ? `${selectedMember.memberCode} · ${selectedMember.name}`
     : form.memberName.trim() || '-';
 
@@ -934,11 +942,10 @@ function Editor({
           )}
 
           <fieldset disabled={!!saved || busy} className="min-w-0 space-y-3">
-            {/* 1. Customer */}
+            {/* 1. Client */}
             <Panel
-              icon="member"
-              title="Customer"
-              summary={customerSummary}
+              title="Client"
+              summary={clientSummary}
               open
             >
               <MemberDetailsFields
@@ -1048,30 +1055,90 @@ function Editor({
                           )}
                         </div>
                         {line && (
-                          <div className="mt-2.5">
-                            <label className="label" htmlFor={`var-fee-${vp.id}`}>
-                              Amount
-                            </label>
-                            <input
-                              id={`var-fee-${vp.id}`}
-                              className="input tabular-nums"
-                              inputMode="decimal"
-                              value={line.unitPrice ?? ''}
-                              aria-invalid={!!feeErr}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setLines((ls) =>
-                                  ls.map((l) =>
-                                    l.catalogueItemId === vp.catalogueItemId
-                                      ? { ...l, quantity: 1, unitPrice: val }
-                                      : l,
-                                  ),
-                                );
-                                setError(undefined);
-                              }}
-                            />
-                            {feeErr && (
-                              <p className="mt-1 text-xs text-red-700" role="alert">
+                          <div className="mt-2.5 space-y-2.5">
+                            {Number(vp.price) > 0 ? (
+                              <>
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                  <div>
+                                    <label className="label" htmlFor={`pt-sections-${vp.id}`}>
+                                      Number of Sections
+                                    </label>
+                                    <SectionCount
+                                      id={`pt-sections-${vp.id}`}
+                                      value={line.ptSections ?? 1}
+                                      onChange={(ptSections) => {
+                                        setLines((ls) =>
+                                          ls.map((l) =>
+                                            l.catalogueItemId === vp.catalogueItemId
+                                              ? { ...l, quantity: 1, ptSections }
+                                              : l,
+                                          ),
+                                        );
+                                        setError(undefined);
+                                      }}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="label" htmlFor={`pt-months-${vp.id}`}>
+                                      Duration
+                                    </label>
+                                    <select
+                                      id={`pt-months-${vp.id}`}
+                                      className="input"
+                                      value={line.ptDurationMonths ?? 1}
+                                      onChange={(e) => {
+                                        const ptDurationMonths = Number(e.target.value);
+                                        setLines((ls) =>
+                                          ls.map((l) =>
+                                            l.catalogueItemId === vp.catalogueItemId
+                                              ? { ...l, quantity: 1, ptDurationMonths }
+                                              : l,
+                                          ),
+                                        );
+                                        setError(undefined);
+                                      }}
+                                    >
+                                      {PT_MONTH_OPTIONS.map((m) => (
+                                        <option key={m} value={m}>
+                                          {m} {m === 1 ? 'Month' : 'Months'}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <span className="label">Price per Section</span>
+                                    <div className="locked flex items-center gap-1 font-medium tabular-nums">
+                                      <Icon name="lock" className="size-3 shrink-0 text-[#887E63]" />
+                                      <span>{ptMoney(vp.price)}</span>
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <span className="label">Total Amount</span>
+                                    <output className="locked block font-semibold text-[#302B27] tabular-nums">
+                                      {lineAmount
+                                        ? ptMoney(lineAmount)
+                                        : ptMoney(String(Number(vp.price) * (line.ptSections ?? 1)))}
+                                    </output>
+                                  </div>
+                                </div>
+                                <p className="rounded-md bg-white/80 px-2.5 py-1.5 text-xs text-[#51463F] tabular-nums">
+                                  {line.ptSections ?? 1}{' '}
+                                  {(line.ptSections ?? 1) === 1 ? 'section' : 'sections'} &times;{' '}
+                                  {ptMoney(vp.price)} ={' '}
+                                  <strong className="text-[#302B27]">
+                                    {lineAmount
+                                      ? ptMoney(lineAmount)
+                                      : ptMoney(String(Number(vp.price) * (line.ptSections ?? 1)))}
+                                  </strong>
+                                </p>
+                              </>
+                            ) : (
+                              <p className="alert" role="alert">
+                                {feeErr ?? 'Personal Training rate is not configured.'}
+                              </p>
+                            )}
+                            {feeErr && Number(vp.price) > 0 && (
+                              <p className="text-xs text-red-700" role="alert">
                                 {feeErr}
                               </p>
                             )}
@@ -1083,28 +1150,13 @@ function Editor({
                 </div>
               )}
 
-              {(selectedFixedPlan || selectedVariablePlans.length > 0) && (
-                <>
-                  <Field label="Validity Start" id="membershipStart">
-                    <input
-                      id="membershipStart"
-                      type="date"
-                      className="input"
-                      value={form.membershipStart}
-                      onChange={set('membershipStart')}
-                    />
-                  </Field>
-                  <Field label="Valid Thru" id="membershipEnd" error={validityError}>
-                    <input
-                      id="membershipEnd"
-                      type="date"
-                      className="input"
-                      value={form.membershipEnd}
-                      aria-invalid={!!validityError}
-                      onChange={set('membershipEnd')}
-                    />
-                  </Field>
-                </>
+              {derivedValidity && (
+                <div className="locked flex flex-wrap items-center justify-between gap-2 text-xs sm:col-span-2">
+                  <span className="font-medium text-[#6E654E]">Calculated Validity</span>
+                  <span className="font-semibold text-[#302B27] tabular-nums">
+                    {receiptDay(derivedValidity.start)} – {receiptDay(derivedValidity.end)}
+                  </span>
+                </div>
               )}
             </Panel>
 
@@ -1534,24 +1586,29 @@ function Editor({
             {confirm.note && <p className="notice">{confirm.note}</p>}
             <dl className="space-y-0.5">
               <Pair
-                k="Customer"
+                k="Client"
                 v={
                   [form.memberName.trim(), form.memberCode.trim()].filter(Boolean).join(' · ') ||
                   '-'
                 }
               />
               {derivedMembershipType && <Pair k="Membership & Services" v={derivedMembershipType} />}
-              {form.membershipEnd && <Pair k="Valid Thru" v={receiptDay(form.membershipEnd)} />}
+              {derivedValidity && <Pair k="Valid Thru" v={receiptDay(derivedValidity.end)} />}
             </dl>
             <dl className="space-y-0.5 border-t border-[#DDD6C5] pt-2">
               {q.lines.map((l) => {
                 const isVar =
                   byId.get(l.catalogueItemId)?.membershipPlan?.pricingType === 'VARIABLE' ||
                   isPersonalTraining(l.name);
+                const ptDetail = ptBreakdownLabel(
+                  l.ptSections,
+                  l.ptDurationMonths,
+                  l.ptRatePerSection,
+                );
                 return (
                   <Pair
                     key={l.catalogueItemId}
-                    k={isVar ? l.name : `${l.name} × ${l.quantity}`}
+                    k={ptDetail ? `${l.name} (${ptDetail})` : isVar ? l.name : `${l.name} × ${l.quantity}`}
                     v={inr(l.amount)}
                   />
                 );
@@ -1617,7 +1674,7 @@ function Panel({
   onToggle,
   children,
 }: {
-  icon: IconName;
+  icon?: IconName;
   title: string;
   summary: string;
   badge?: string;
@@ -1643,9 +1700,11 @@ function Panel({
       }}
     >
       <summary>
-        <span className="grid size-9 place-items-center rounded-lg bg-[#E2DCC7]/75 text-[#51463F] transition-colors group-open:bg-[#51463F] group-open:text-white">
-          <Icon name={icon} />
-        </span>
+        {icon && (
+          <span className="grid size-9 place-items-center rounded-lg bg-[#E2DCC7]/75 text-[#51463F] transition-colors group-open:bg-[#51463F] group-open:text-white">
+            <Icon name={icon} />
+          </span>
+        )}
         <span className="min-w-0 flex-1">
           <span className="block font-semibold text-[#302B27]">{title}</span>
           <span className="block truncate text-sm text-[#6E654E]">{summary}</span>
@@ -1772,6 +1831,51 @@ function Locked({ label, wide, children }: { label: string; wide?: boolean; chil
         {label}
       </dt>
       <dd className="mt-0.5 break-words whitespace-pre-line">{children}</dd>
+    </div>
+  );
+}
+
+function SectionCount({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: number;
+  onChange: (n: number) => void;
+}) {
+  const set = (n: number) => onChange(Math.max(1, Math.min(100, Math.round(n) || 1)));
+  const step = 'grid size-10 shrink-0 place-items-center text-[#51463F] hover:bg-[#F7F5EE] disabled:opacity-40';
+  return (
+    <div className="inline-flex w-full items-center overflow-hidden rounded-lg border border-[#DDD6C5] bg-white">
+      <button
+        type="button"
+        className={step}
+        aria-label="Decrease number of sections"
+        disabled={value <= 1}
+        onClick={() => set(value - 1)}
+      >
+        <Icon name="minus" />
+      </button>
+      <input
+        id={id}
+        type="number"
+        className="min-w-0 flex-1 border-x border-[#DDD6C5] py-2 text-center text-sm tabular-nums outline-none [appearance:textfield] focus:bg-[#F7F5EE] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        min={1}
+        max={100}
+        required
+        value={value}
+        onChange={(e) => set(Number(e.target.value))}
+      />
+      <button
+        type="button"
+        className={step}
+        aria-label="Increase number of sections"
+        disabled={value >= 100}
+        onClick={() => set(value + 1)}
+      >
+        <Icon name="plus" />
+      </button>
     </div>
   );
 }

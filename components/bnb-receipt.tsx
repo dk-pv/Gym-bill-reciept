@@ -2,7 +2,7 @@
 
 import { API_URL, api } from '@/lib/api/client';
 import type { Receipt } from '@/lib/api/types';
-import { itemLabel, itemMoney, receiptDate, receiptDay, receiptMoney as money, receiptTime } from '@/lib/format';
+import { itemLabel, itemMoney, ptDetailLines, receiptDate, receiptDay, receiptMoney as money, receiptTime } from '@/lib/format';
 import { Logo } from '@/lib/logo';
 import { useApi } from '@/lib/use-api';
 
@@ -108,12 +108,26 @@ export function BnbReceipt({ r }: { r: Receipt }) {
         <p>MEMBER ID: {breakable(r.memberCode ?? '-')}</p>
         <p>MEMBERSHIP: {breakable(r.membershipType ?? '-')}</p>
         <Rule />
-        {r.items.map((item) => (
-          <div key={item.id} className="item keep">
-            <Row left={itemLabel(item.name, item.quantity, item.unitPrice)} right={itemMoney(item.amount)} keep="right" />
-            {r.gstApplied && <p style={{ fontSize: '0.9em' }}>GST {item.gstRate}%</p>}
-          </div>
-        ))}
+        {r.items.map((item) => {
+          const ptLines = ptDetailLines(
+            item.ptSections,
+            item.ptDurationMonths,
+            item.ptRatePerSection,
+            item.amount,
+          );
+          return (
+            <div key={item.id} className="item keep">
+              <Row left={itemLabel(item.name, item.quantity, item.unitPrice)} right={itemMoney(item.amount)} keep="right" />
+              {ptLines &&
+                ptLines.map((line) => (
+                  <p key={line} style={{ fontSize: '0.9em' }}>
+                    {line}
+                  </p>
+                ))}
+              {r.gstApplied && <p style={{ fontSize: '0.9em' }}>GST {item.gstRate}%</p>}
+            </div>
+          );
+        })}
         <Rule />
         {/* Like the PDF: the totals and the payment rows each stay on one printed page. */}
         <div className="keep">

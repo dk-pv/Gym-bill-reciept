@@ -315,8 +315,12 @@ export interface CatalogueItem {
 export interface ReceiptLineInput {
   catalogueItemId: string;
   quantity: number;
-  /** Required only when the selected item is a VARIABLE-priced plan (e.g. Personal Training). */
+  /** Rejected on server; prices always come from database configuration. */
   unitPrice?: Money;
+  /** Required when the selected item is Personal Training (VARIABLE-priced plan). */
+  ptSections?: number;
+  /** Required when the selected item is Personal Training (1-12 months). */
+  ptDurationMonths?: number;
 }
 
 export interface ReceiptInput {
@@ -357,6 +361,9 @@ interface LineValues {
   sacCode: string | null;
   unitPrice: Money;
   quantity: number;
+  ptSections?: number | null;
+  ptDurationMonths?: number | null;
+  ptRatePerSection?: Money | null;
   amount: Money;
   discount: Money;
   gstRate: Money;

@@ -10,7 +10,7 @@ import { CountryCodePhoneInput } from './country-code-phone-input';
 import { Icon } from './icon';
 
 /**
- * Customer section for Receipt Maker:
+ * Client section for Receipt Maker:
  * Select Existing Member or + New Member. Leaving it blank allows product-only receipts.
  */
 export function MemberDetailsFields({

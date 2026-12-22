@@ -81,17 +81,17 @@ export function ReceiptActions({
 
   const hint = isSaved ? undefined : 'Save the receipt first to enable these actions.';
   const btnCls = oneRow
-    ? 'btn min-h-10 min-w-0 justify-center px-2 py-1.5 text-xs whitespace-nowrap lg:min-h-9 lg:shrink-0 lg:px-2.5'
+    ? 'btn min-h-10 min-w-0 justify-center gap-1 px-1.5 py-1.5 text-[11px] whitespace-nowrap sm:gap-1.5 sm:px-2.5 sm:text-xs lg:min-h-9 lg:shrink-0 lg:px-2.5'
     : 'btn';
 
   return (
     <div className="space-y-1.5">
       {oneRow ? (
-        <div className="flex flex-col gap-1.5 lg:flex-row lg:flex-nowrap lg:items-center lg:gap-1.5">
+        <div className="flex flex-col gap-1.5 overflow-hidden lg:flex-row lg:flex-nowrap lg:items-center lg:gap-1.5 lg:overflow-visible">
           {primaryActions && (
-            <div className="flex items-center gap-1.5 lg:contents">{primaryActions}</div>
+            <div className="flex min-w-0 items-center gap-1.5 lg:contents">{primaryActions}</div>
           )}
-          <div className="grid grid-cols-3 gap-1.5 lg:contents">
+          <div className="grid min-w-0 grid-cols-3 gap-1.5 lg:contents">
             {children}
             <button
               type="button"
@@ -101,7 +101,7 @@ export function ReceiptActions({
               disabled={!isSaved || busy}
               onClick={downloadPdf}
             >
-              <Icon name="download" className="size-3.5" />
+              <Icon name="download" className="size-3.5 shrink-0" />
               <span className="truncate">
                 <span className="sm:hidden">PDF</span>
                 <span className="hidden sm:inline">Download PDF</span>
@@ -114,7 +114,7 @@ export function ReceiptActions({
               disabled={!isSaved || busy}
               onClick={print}
             >
-              <Icon name="print" className="size-3.5" />
+              <Icon name="print" className="size-3.5 shrink-0" />
               <span className="truncate">Print</span>
             </button>
             <button
@@ -127,7 +127,7 @@ export function ReceiptActions({
                 setSharing(true);
               }}
             >
-              <Icon name="chat" className="size-3.5" />
+              <Icon name="chat" className="size-3.5 shrink-0" />
               <span className="truncate">WhatsApp</span>
             </button>
           </div>
