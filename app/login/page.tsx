@@ -1,11 +1,21 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast-provider';
 import { ApiError, api } from '@/lib/api/client';
+
+function LoginReasonNotice() {
+  const searchParams = useSearchParams();
+  if (searchParams.get('reason') !== 'expired') return null;
+  return (
+    <p className="notice text-xs sm:text-sm" role="status">
+      Session expired. Please sign in again.
+    </p>
+  );
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -33,13 +43,24 @@ export default function LoginPage() {
     setBusy(true);
     setError(undefined);
     try {
-      const signedIn = await api.login(id, password);
-      setUser(signedIn);
+      await api.login(id, password);
+      // Confirm the browser stored and sent the HttpOnly cookie before navigating,
+      // preventing redirect/401 storms when strict privacy modes block cross-site cookies.
+      const verified = await api.verifySession();
+      if (!verified) {
+        setError(
+          'Your browser blocked session cookies. Allow cookies for this site or try a standard browser window.',
+        );
+        return;
+      }
+      setUser(verified);
       toast.success('Login successful.');
-      router.replace(signedIn.role === 'ADMIN' ? '/dashboard' : '/');
+      router.replace(verified.role === 'ADMIN' ? '/dashboard' : '/');
     } catch (err) {
       if (err instanceof ApiError) {
-        if (err.status === 0 || err.status === 503 || err.status >= 500) {
+        if (err.status === 429) {
+          setError('Too many login attempts. Please wait a minute and try again.');
+        } else if (err.status === 0 || err.status === 503 || err.status >= 500) {
           setError('Unable to connect. Please try again.');
         } else {
           setError(err.message);
@@ -78,6 +99,10 @@ export default function LoginPage() {
               Authorized Admin and Staff accounts only.
             </p>
           </div>
+
+          <Suspense fallback={null}>
+            <LoginReasonNotice />
+          </Suspense>
 
           <div>
             <label className="label" htmlFor="login-username">

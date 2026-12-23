@@ -61,24 +61,43 @@ type Options = {
 
 type RefreshOutcome = 'ok' | 'unauthorized' | 'unavailable';
 let refreshPromise: Promise<RefreshOutcome> | null = null;
+let refreshFailedUntil = 0;
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Registers a callback fired when a protected request stays 401 after refresh fails. */
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
+/** Clears refresh failure cooldown after a fresh login or verified session. */
+export function resetAuthRefreshState() {
+  refreshFailedUntil = 0;
+}
 
 async function tryRefreshSession(): Promise<RefreshOutcome> {
-  if (!refreshPromise) {
-    refreshPromise = fetch(`${API_URL}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'x-csrf-protection': '1' },
+  if (refreshPromise) return refreshPromise;
+  if (Date.now() < refreshFailedUntil) return 'unauthorized';
+  refreshPromise = fetch(`${API_URL}/auth/refresh`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'x-csrf-protection': '1' },
+  })
+    .then((r): RefreshOutcome => {
+      if (r.ok) {
+        refreshFailedUntil = 0;
+        return 'ok';
+      }
+      if (r.status === 401 || r.status === 403) {
+        // Avoid spamming /auth/refresh across a burst of concurrent 401 responses.
+        refreshFailedUntil = Date.now() + 2_000;
+        return 'unauthorized';
+      }
+      return 'unavailable';
     })
-      .then((r): RefreshOutcome => {
-        if (r.ok) return 'ok';
-        if (r.status === 401 || r.status === 403) return 'unauthorized';
-        return 'unavailable';
-      })
-      .catch((): RefreshOutcome => 'unavailable')
-      .finally(() => {
-        refreshPromise = null;
-      });
-  }
+    .catch((): RefreshOutcome => 'unavailable')
+    .finally(() => {
+      refreshPromise = null;
+    });
   return refreshPromise;
 }
 
@@ -116,7 +135,12 @@ async function request<T>(
       const outcome = await tryRefreshSession();
       if (outcome === 'ok') {
         res = await send();
-      } else if (outcome === 'unavailable') {
+        if (res.status === 401) {
+          unauthorizedHandler?.();
+        }
+      } else if (outcome === 'unauthorized') {
+        unauthorizedHandler?.();
+      } else {
         throw new ApiError(503, 'Service temporarily unavailable. Please try again.');
       }
     }
@@ -173,12 +197,30 @@ export const logoUrl = (sha256: string) => `${API_URL}/logos/${sha256}`;
 export const api = {
   /** 200 when the database is reachable and set up; a 503's body says which (`database`, `schema`). */
   health: () => request<{ status: 'ok' }>('/health'),
-  login: (identifier: string, password: string) =>
-    request<AdminUser>('/auth/login', { method: 'POST', json: { identifier, password }, retryAuth: false }),
+  login: async (identifier: string, password: string) => {
+    const user = await request<AdminUser>('/auth/login', {
+      method: 'POST',
+      json: { identifier, password },
+      retryAuth: false,
+    });
+    resetAuthRefreshState();
+    return user;
+  },
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST', retryAuth: false }),
-  me: async (): Promise<AdminUser | null> => {
+  /** Checks whether the browser sends the current HttpOnly access cookie without refreshing. */
+  verifySession: async (): Promise<AdminUser | null> => {
     try {
       return await request<AdminUser>('/auth/me', { retryAuth: false });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return null;
+      throw e;
+    }
+  },
+  me: async (): Promise<AdminUser | null> => {
+    try {
+      const user = await request<AdminUser>('/auth/me', { retryAuth: false });
+      resetAuthRefreshState();
+      return user;
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         const outcome = await tryRefreshSession();

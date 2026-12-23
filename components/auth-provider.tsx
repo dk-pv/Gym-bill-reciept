@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { createContext, use, useCallback, useEffect, useState } from 'react';
-import { api } from '@/lib/api/client';
+import { api, resetAuthRefreshState, setUnauthorizedHandler } from '@/lib/api/client';
 import type { AdminUser } from '@/lib/api/types';
 import { useToast } from './toast-provider';
 
@@ -31,8 +31,23 @@ export function useAuth() {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const toast = useToast();
   const router = useRouter();
-  const [user, setUser] = useState<AdminUser | null>(null);
+  const [user, setUserState] = useState<AdminUser | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const setUser = useCallback((next: AdminUser | null) => {
+    if (next) resetAuthRefreshState();
+    setUserState(next);
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUserState(null);
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        router.replace('/login?reason=expired');
+      }
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [router]);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -46,11 +61,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ) {
         return;
       }
-      setUser(null);
+      setUserState(null);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setUser]);
 
   useEffect(() => {
     let active = true;
@@ -67,7 +82,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? (e as { status: number }).status
             : undefined;
         if (status !== 503 && status !== 0) {
-          setUser(null);
+          setUserState(null);
         }
         setLoading(false);
       },
@@ -75,7 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [setUser]);
 
   const openLogin = useCallback(() => {
     router.push('/login');
@@ -86,7 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await api.logout();
       toast.info('Signed out.');
     } finally {
-      setUser(null);
+      setUserState(null);
       router.replace('/login');
     }
   }, [toast, router]);

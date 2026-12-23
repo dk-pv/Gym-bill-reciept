@@ -252,18 +252,27 @@ function toBillingMember(m: Member): BillingMember {
 }
 
 export default function ReceiptMaker() {
-  const { admin } = useAuth();
+  const { user, admin } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const reissueId = searchParams.get('reissue');
   const memberIdParam = searchParams.get('memberId');
   const [run, setRun] = useState(0);
-  const catalogue = useApi(() => api.listCatalogue(), 'catalogue');
-  const plans = useApi(() => api.listPlans(), 'plans');
-  const settings = useApi(() => api.getSettings(), 'settings');
+  const catalogue = useApi(
+    () => (user ? api.listCatalogue() : Promise.resolve(null)),
+    user ? 'catalogue' : '',
+  );
+  const plans = useApi(
+    () => (user ? api.listPlans() : Promise.resolve(null)),
+    user ? 'plans' : '',
+  );
+  const settings = useApi(
+    () => (user ? api.getSettings() : Promise.resolve(null)),
+    user ? 'settings' : '',
+  );
   const original = useApi<Receipt | null>(
-    () => (reissueId ? api.getReceipt(reissueId) : Promise.resolve(null)),
-    `original:${reissueId}`,
+    () => (user && reissueId ? api.getReceipt(reissueId) : Promise.resolve(null)),
+    user ? `original:${reissueId}` : '',
   );
   const prefillMember = useApi<Member | null>(
     () => (admin && memberIdParam && !reissueId ? api.getMember(memberIdParam) : Promise.resolve(null)),
