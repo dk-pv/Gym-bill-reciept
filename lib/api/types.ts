@@ -24,6 +24,7 @@ export type PaperWidthMm = 80 | 100 | 120;
 export type DurationUnit = 'DAYS' | 'WEEKS' | 'MONTHS' | 'YEARS';
 export type PricingType = 'FIXED' | 'VARIABLE';
 export type MemberStatus = 'ACTIVE' | 'INACTIVE' | 'EXPIRED' | 'ARCHIVED';
+export type MembershipPeriodStatus = 'ACTIVE' | 'UPCOMING' | 'EXPIRED' | 'CANCELLED';
 export type MemberGender = 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY';
 export type MemberIdYearMode = 'NONE' | 'CALENDAR_YEAR' | 'FINANCIAL_YEAR';
 
@@ -258,6 +259,16 @@ export interface BillingMemberInput {
   gender?: MemberGender;
 }
 
+export interface UpcomingMembership {
+  id: string;
+  membershipPlanId: string | null;
+  planName: string;
+  planCode: string | null;
+  startDate: string;
+  expiryDate: string;
+  status: MembershipPeriodStatus;
+}
+
 export interface BillingMember {
   id: string;
   memberCode: string;
@@ -268,6 +279,7 @@ export interface BillingMember {
   membershipStartDate: string | null;
   membershipExpiryDate: string | null;
   status: MemberStatus;
+  upcomingMemberships?: UpcomingMembership[];
 }
 
 export interface Member {
@@ -299,6 +311,7 @@ export interface MembershipHistoryItem {
   planCode: string | null;
   priceCharged: Money | null;
   eventType: string;
+  status?: MembershipPeriodStatus;
   startDate: string | null;
   expiryDate: string | null;
   receiptId: string | null;
@@ -308,6 +321,7 @@ export interface MembershipHistoryItem {
 }
 
 export interface MemberDetail extends Member {
+  upcomingMemberships?: UpcomingMembership[];
   history: MembershipHistoryItem[];
   receipts: ReceiptSummary[];
 }

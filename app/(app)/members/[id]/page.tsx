@@ -19,7 +19,7 @@ const RenewMemberModal = dynamic(
 );
 import { useToast } from '@/components/toast-provider';
 import { api } from '@/lib/api/client';
-import type { MemberStatus } from '@/lib/api/types';
+import type { MemberStatus, MembershipPeriodStatus } from '@/lib/api/types';
 import { formatDisplayPhone } from '@/lib/countries';
 import { inr, receiptDate, receiptDay, receiptTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
@@ -29,6 +29,13 @@ const STATUS_STYLE: Record<MemberStatus, string> = {
   INACTIVE: 'bg-slate-100 text-slate-700',
   EXPIRED: 'bg-amber-100 text-amber-900',
   ARCHIVED: 'bg-red-100 text-red-800',
+};
+
+const PERIOD_STATUS_STYLE: Record<MembershipPeriodStatus, string> = {
+  ACTIVE: 'bg-emerald-100 text-emerald-800',
+  UPCOMING: 'bg-[#E2DCC7] text-[#51463F]',
+  EXPIRED: 'bg-amber-100 text-amber-900',
+  CANCELLED: 'bg-slate-100 text-slate-600',
 };
 
 type Tab = 'profile' | 'history' | 'receipts';
@@ -174,6 +181,29 @@ function MemberDetailInner() {
         </div>
       </div>
 
+      {m.upcomingMemberships && m.upcomingMemberships.length > 0 && (
+        <section className="card space-y-2">
+          <h2 className="text-sm font-semibold text-[#302B27]">
+            Upcoming Memberships ({m.upcomingMemberships.length})
+          </h2>
+          <ul className="divide-y divide-[#EEE9DC] text-sm">
+            {m.upcomingMemberships.map((u) => (
+              <li key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div>
+                  <p className="font-medium text-[#302B27]">{u.planName}</p>
+                  <p className="text-xs text-[#6E654E]">
+                    {receiptDay(u.startDate)} → {receiptDay(u.expiryDate)}
+                  </p>
+                </div>
+                <span className={`chip text-[11px] ${PERIOD_STATUS_STYLE[u.status]}`}>
+                  {u.status}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <div className="flex flex-wrap gap-1.5" role="tablist">
         {(
           [
@@ -211,7 +241,7 @@ function MemberDetailInner() {
               <dd className="mt-0.5 text-slate-800">{receiptDate(m.createdAt)}</dd>
             </div>
             <div>
-              <dt className="text-xs font-medium text-slate-500">Mobile number</dt>
+              <dt className="text-xs font-medium text-slate-500">WhatsApp Number</dt>
               <dd className="mt-0.5 text-slate-800">{formatDisplayPhone(m.mobile)}</dd>
             </div>
             <div>
@@ -247,12 +277,19 @@ function MemberDetailInner() {
               {m.history.map((h) => (
                 <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
                   <div className="min-w-0">
-                    <p className="font-medium text-slate-900">
-                      {h.planName}{' '}
-                      <span className="chip ml-1 bg-slate-100 text-[11px] text-slate-700">{h.eventType}</span>
+                    <p className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900">
+                      <span>{h.planName}</span>
+                      {h.status && (
+                        <span className={`chip text-[11px] ${PERIOD_STATUS_STYLE[h.status]}`}>
+                          {h.status}
+                        </span>
+                      )}
+                      <span className="chip bg-slate-100 text-[11px] text-slate-700">{h.eventType}</span>
                     </p>
                     <p className="text-xs text-slate-500">
                       {h.startDate ? receiptDay(h.startDate) : '-'} &rarr; {h.expiryDate ? receiptDay(h.expiryDate) : '-'}
+                      {' · Purchased '}
+                      {receiptDate(h.createdAt)}
                       {h.notes ? ` · ${h.notes}` : ''}
                     </p>
                   </div>

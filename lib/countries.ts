@@ -404,6 +404,14 @@ export function formatDisplayPhone(value: string | null | undefined): string {
   return parsed.national ? formatInternationalPhone(parsed.country, parsed.national) : '-';
 }
 
+/** Compact normalized E.164 value (e.g. "+919876543210") for duplicate comparisons. */
+export function compactInternationalPhone(value: string | null | undefined): string {
+  const trimmed = value?.trim() ?? '';
+  if (!trimmed) return '';
+  const parsed = parseInternationalPhone(trimmed);
+  return parsed.national ? `${parsed.country.dialCode}${parsed.national}` : '';
+}
+
 /**
  * Validates an international phone number string (optional when empty).
  * Returns an error message when invalid, or `undefined` when valid.
@@ -412,18 +420,18 @@ export function validateInternationalPhone(value: string | null | undefined): st
   const trimmed = value?.trim() ?? '';
   if (!trimmed) return undefined;
   if ((trimmed.match(/\+/g) ?? []).length > 1) {
-    return 'Please enter a valid mobile number.';
+    return 'Please enter a valid WhatsApp number.';
   }
   const { country, national } = parseInternationalPhone(trimmed);
-  if (!national) return 'Please enter a valid mobile number.';
+  if (!national) return 'Please enter a valid WhatsApp number.';
   if (country.iso === 'IN') {
     return /^[6-9]\d{9}$/.test(national)
       ? undefined
-      : 'Enter a valid 10-digit Indian mobile number.';
+      : 'Enter a valid 10-digit Indian WhatsApp number.';
   }
   const totalDigits = country.dialCode.slice(1).length + national.length;
   if (national.length < 5 || totalDigits < 7 || totalDigits > 15) {
-    return 'Please enter a valid mobile number.';
+    return 'Please enter a valid WhatsApp number.';
   }
   return undefined;
 }

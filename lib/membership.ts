@@ -1,4 +1,4 @@
-import type { DurationUnit } from './api/types';
+import type { DurationUnit, MembershipPeriodStatus } from './api/types';
 
 export function todayIst(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -24,4 +24,45 @@ export function addPlanDuration(startYmd: string, value: number, unit: DurationU
   const targetMonth = ((rawMonth % 12) + 12) % 12;
   const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
   return new Date(Date.UTC(targetYear, targetMonth, Math.min(d, maxDay))).toISOString().slice(0, 10);
+}
+
+export function resolveScheduleAnchorYmd(
+  todayYmd: string,
+  expiryIsoDates: Array<string | null | undefined>,
+): string {
+  let latest = todayYmd;
+  for (const raw of expiryIsoDates) {
+    const ymd = raw?.slice(0, 10);
+    if (ymd && /^\d{4}-\d{2}-\d{2}$/.test(ymd) && ymd > latest) {
+      latest = ymd;
+    }
+  }
+  return latest;
+}
+
+export function classifyPeriodPreviewStatus(
+  startYmd: string,
+  expiryYmd: string,
+  todayYmd: string,
+): MembershipPeriodStatus {
+  if (expiryYmd < todayYmd || (expiryYmd > startYmd && expiryYmd <= todayYmd)) {
+    return 'EXPIRED';
+  }
+  if (startYmd > todayYmd) return 'UPCOMING';
+  return 'ACTIVE';
+}
+
+export function previewSequentialSchedule(
+  anchorYmd: string,
+  plans: Array<{ durationValue: number; durationUnit: DurationUnit }>,
+  todayYmd: string,
+): Array<{ start: string; end: string; status: MembershipPeriodStatus }> {
+  let cursor = anchorYmd;
+  return plans.map((plan) => {
+    const start = cursor;
+    const end = addPlanDuration(start, plan.durationValue, plan.durationUnit);
+    const status = classifyPeriodPreviewStatus(start, end, todayYmd);
+    cursor = end;
+    return { start, end, status };
+  });
 }

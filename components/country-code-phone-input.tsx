@@ -9,6 +9,7 @@ import {
   getCountryByIso,
   parseInternationalPhone,
 } from '@/lib/countries';
+import { FloatingDropdown } from './floating-dropdown';
 import { Icon } from './icon';
 
 /**
@@ -42,7 +43,7 @@ export function CountryCodePhoneInput({
   const autoId = useId();
   const inputId = id ?? autoId;
   const listboxId = `${inputId}-countries`;
-  const wrapperRef = useRef<HTMLDivElement>(null);
+  const [wrapperEl, setWrapperEl] = useState<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -50,7 +51,6 @@ export function CountryCodePhoneInput({
     value.trim() ? parseInternationalPhone(value).country.iso : DEFAULT_COUNTRY.iso,
   );
   const [open, setOpen] = useState(false);
-  const [openUpward, setOpenUpward] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -63,27 +63,10 @@ export function CountryCodePhoneInput({
 
   const filtered = useMemo(() => filterCountries(query), [query]);
 
-  // Close dropdown on outside click.
+  // Focus search input when dropdown opens without jumping the page/modal scroll.
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!wrapperRef.current?.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
-
-  // Focus search input and flip upward when near bottom of viewport / modal.
-  useEffect(() => {
-    if (!open) return;
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (rect) {
-      const spaceBelow = window.innerHeight - rect.bottom;
-      setOpenUpward(spaceBelow < 280 && rect.top > 280);
-    }
-    const raf = requestAnimationFrame(() => searchRef.current?.focus());
+    const raf = requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(raf);
   }, [open]);
 
@@ -127,12 +110,7 @@ export function CountryCodePhoneInput({
   }
 
   function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation(); // Keep parent <dialog> open when dismissing dropdown.
-      setOpen(false);
-      triggerRef.current?.focus();
-    } else if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIndex((i) => Math.min(i + 1, Math.max(0, filtered.length - 1)));
     } else if (e.key === 'ArrowUp') {
@@ -150,7 +128,7 @@ export function CountryCodePhoneInput({
     : 'border-[#DDD6C5] focus-within:border-[#B6A369] focus-within:ring-2 focus-within:ring-[#E2DCC7]';
 
   return (
-    <div ref={wrapperRef} className="relative min-w-0">
+    <div ref={setWrapperEl} className="relative min-w-0">
       <div
         className={`flex min-h-10 w-full items-stretch overflow-hidden rounded-lg border bg-white transition-colors ${borderClass} ${
           disabled ? 'bg-[#F1F0E9] text-[#6E654E]' : ''
@@ -193,85 +171,94 @@ export function CountryCodePhoneInput({
           aria-label={ariaLabel}
           aria-invalid={!!error}
           value={nationalDigits}
+          onFocus={() => setOpen(false)}
           onChange={(e) => handleDigitsChange(e.target.value)}
           className="min-w-0 flex-1 bg-transparent px-2.5 py-2 text-sm text-[#302B27] outline-none disabled:cursor-not-allowed disabled:text-[#6E654E] sm:px-3"
         />
       </div>
 
-      {open && (
-        <div
-          className={`absolute left-0 z-50 w-full min-w-[15rem] max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-[#C9BD96] bg-white shadow-xl ${
-            openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-          }`}
-        >
-          <div className="border-b border-[#EEE9DC] bg-[#F7F5EE] p-2">
-            <div className="relative">
-              <Icon
-                name="search"
-                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-[#887E63]"
-              />
-              <input
-                ref={searchRef}
-                type="text"
-                role="searchbox"
-                aria-label="Search country or code"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setActiveIndex(0);
-                }}
-                onKeyDown={handleSearchKeyDown}
-                className="min-h-9 w-full rounded-lg border border-[#DDD6C5] bg-white py-1.5 pr-3 pl-8 text-sm text-[#302B27] outline-none focus:border-[#B6A369] focus:ring-2 focus:ring-[#E2DCC7]"
-              />
-            </div>
+      <FloatingDropdown
+        open={open}
+        anchorEl={wrapperEl}
+        onClose={(reason) => {
+          setOpen(false);
+          if (reason === 'escape') {
+            triggerRef.current?.focus();
+          }
+        }}
+        preferredMaxHeight={284}
+        minWidth={240}
+        maxWidth={352}
+        gap={6}
+        className="rounded-xl border border-[#C9BD96] bg-white shadow-xl"
+      >
+        <div className="shrink-0 border-b border-[#EEE9DC] bg-[#F7F5EE] p-2">
+          <div className="relative">
+            <Icon
+              name="search"
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-[#887E63]"
+            />
+            <input
+              ref={searchRef}
+              type="text"
+              role="searchbox"
+              aria-label="Search country or code"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveIndex(0);
+              }}
+              onKeyDown={handleSearchKeyDown}
+              className="min-h-9 w-full rounded-lg border border-[#DDD6C5] bg-white py-1.5 pr-3 pl-8 text-sm text-[#302B27] outline-none focus:border-[#B6A369] focus:ring-2 focus:ring-[#E2DCC7]"
+            />
           </div>
-
-          <ul
-            id={listboxId}
-            role="listbox"
-            aria-label="Countries"
-            className="max-h-56 divide-y divide-[#F1F0E9] overflow-y-auto overscroll-contain"
-          >
-            {filtered.length === 0 ? (
-              <li className="px-3 py-4 text-center text-sm text-[#6E654E]">
-                No country found.
-              </li>
-            ) : (
-              filtered.map((country, idx) => {
-                const selected = country.iso === activeCountry.iso;
-                const highlighted = idx === activeIndex;
-                return (
-                  <li key={country.iso} role="option" aria-selected={selected}>
-                    <button
-                      type="button"
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => selectCountry(country)}
-                      className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors ${
-                        selected
-                          ? 'bg-[#E2DCC7]/70 font-semibold text-[#302B27]'
-                          : highlighted
-                            ? 'bg-[#F7F5EE] text-[#302B27]'
-                            : 'text-[#51463F] hover:bg-[#F7F5EE]'
-                      }`}
-                    >
-                      <span className="shrink-0 text-base leading-none" aria-hidden="true">
-                        {country.flag}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">{country.name}</span>
-                      <span className="shrink-0 font-mono text-xs text-[#6E654E] tabular-nums">
-                        {country.dialCode}
-                      </span>
-                      {selected && (
-                        <Icon name="check" className="size-3.5 shrink-0 text-[#51463F]" />
-                      )}
-                    </button>
-                  </li>
-                );
-              })
-            )}
-          </ul>
         </div>
-      )}
+
+        <ul
+          id={listboxId}
+          role="listbox"
+          aria-label="Countries"
+          className="min-h-0 flex-1 divide-y divide-[#F1F0E9] overflow-y-auto overscroll-contain"
+        >
+          {filtered.length === 0 ? (
+            <li className="px-3 py-4 text-center text-sm text-[#6E654E]">
+              No country found.
+            </li>
+          ) : (
+            filtered.map((country, idx) => {
+              const selected = country.iso === activeCountry.iso;
+              const highlighted = idx === activeIndex;
+              return (
+                <li key={country.iso} role="option" aria-selected={selected}>
+                  <button
+                    type="button"
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => selectCountry(country)}
+                    className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors ${
+                      selected
+                        ? 'bg-[#E2DCC7]/70 font-semibold text-[#302B27]'
+                        : highlighted
+                          ? 'bg-[#F7F5EE] text-[#302B27]'
+                          : 'text-[#51463F] hover:bg-[#F7F5EE]'
+                    }`}
+                  >
+                    <span className="shrink-0 text-base leading-none" aria-hidden="true">
+                      {country.flag}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{country.name}</span>
+                    <span className="shrink-0 font-mono text-xs text-[#6E654E] tabular-nums">
+                      {country.dialCode}
+                    </span>
+                    {selected && (
+                      <Icon name="check" className="size-3.5 shrink-0 text-[#51463F]" />
+                    )}
+                  </button>
+                </li>
+              );
+            })
+          )}
+        </ul>
+      </FloatingDropdown>
     </div>
   );
 }

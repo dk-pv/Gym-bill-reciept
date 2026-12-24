@@ -331,9 +331,9 @@ function AdminAccountMenu({
           id="account-menu"
           role="menu"
           aria-label="Admin menu"
-          className="absolute top-full right-0 z-40 mt-1.5 w-60 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-[#DDD6C5] bg-white shadow-lg"
+          className="absolute top-full right-0 z-40 mt-1.5 flex max-h-[calc(100dvh-4.5rem)] w-60 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-[#DDD6C5] bg-white shadow-lg"
         >
-          <div className="border-b border-[#EEE9DC] bg-[#F1F0E9]/70 px-3.5 py-2.5 text-xs">
+          <div className="shrink-0 border-b border-[#EEE9DC] bg-[#F1F0E9]/70 px-3.5 py-2.5 text-xs">
             <p className="truncate font-semibold text-[#302B27]">{displayName}</p>
             <p className="truncate text-[11px] text-[#6E654E]">
               {email ? `${email} · ` : ''}
@@ -341,7 +341,7 @@ function AdminAccountMenu({
             </p>
           </div>
 
-          <div className="max-h-[65dvh] overflow-y-auto py-1">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
             <Link
               href="/"
               role="menuitem"
@@ -376,7 +376,7 @@ function AdminAccountMenu({
             })}
           </div>
 
-          <div className="border-t border-[#EEE9DC] p-1.5">
+          <div className="shrink-0 border-t border-[#EEE9DC] p-1.5">
             <button
               type="button"
               role="menuitem"

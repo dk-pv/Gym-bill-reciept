@@ -30,7 +30,8 @@ import type {
   CatalogueItem,
   GymSettings,
   Issuer,
-  Member,
+  MemberDetail,
+  MembershipPeriodStatus,
   MembershipPlan,
   Quote,
   Receipt,
@@ -52,7 +53,7 @@ import {
   receiptTime,
   upiIdProblem,
 } from '@/lib/format';
-import { addPlanDuration, todayIst } from '@/lib/membership';
+import { previewSequentialSchedule, resolveScheduleAnchorYmd, todayIst } from '@/lib/membership';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 
@@ -132,6 +133,9 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
         };
       }
       const isVar = variableCatIds.has(i.catalogueItemId) || isPersonalTraining(i.name);
+      const isFixedPlan = plans.some(
+        (p) => p.pricingType === 'FIXED' && p.catalogueItemId === i.catalogueItemId,
+      );
       return isVar
         ? {
             lineKey: i.catalogueItemId,
@@ -141,7 +145,7 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
             ptDurationMonths: i.ptDurationMonths ?? 1,
           }
         : {
-            lineKey: i.catalogueItemId,
+            lineKey: isFixedPlan ? `plan:${i.id}` : i.catalogueItemId,
             catalogueItemId: i.catalogueItemId,
             quantity: i.quantity,
             quantityText: String(i.quantity),
@@ -157,55 +161,13 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
   };
 }
 
-function formWithMember(
-  base: Form,
-  m: BillingMember,
-  catalogue: CatalogueItem[],
-  plans: MembershipPlan[],
-): Form {
-  const byCatId = new Map(catalogue.map((c) => [c.id, c]));
-  const plan = m.membershipPlanId ? plans.find((p) => p.id === m.membershipPlanId) : undefined;
-
-  let lines = base.lines;
-  const fixedPlanIds = new Set(plans.filter((p) => p.pricingType === 'FIXED').map((p) => p.id));
-  const prevFixedPlan = plans.find((p) => p.id === base.membershipPlanId);
-  let nextMembershipPlanId = base.membershipPlanId;
-
-  if (plan && byCatId.has(plan.catalogueItemId)) {
-    if (plan.pricingType === 'FIXED') {
-      const withoutPrev = prevFixedPlan && prevFixedPlan.catalogueItemId !== plan.catalogueItemId
-        ? lines.filter((l) => l.catalogueItemId !== prevFixedPlan.catalogueItemId)
-        : lines;
-      const already = withoutPrev.some((l) => l.catalogueItemId === plan.catalogueItemId);
-      lines = already
-        ? withoutPrev
-        : [{ lineKey: plan.catalogueItemId, catalogueItemId: plan.catalogueItemId, quantity: 1 }, ...withoutPrev];
-      nextMembershipPlanId = fixedPlanIds.has(plan.id) ? plan.id : base.membershipPlanId;
-    } else {
-      const already = lines.some((l) => l.catalogueItemId === plan.catalogueItemId);
-      lines = already
-        ? lines
-        : [
-            ...lines,
-            {
-              lineKey: plan.catalogueItemId,
-              catalogueItemId: plan.catalogueItemId,
-              quantity: 1,
-              ptSections: 1,
-              ptDurationMonths: 1,
-            },
-          ];
-    }
-  }
-
+function formWithMember(base: Form, m: BillingMember): Form {
   return {
     ...base,
     memberId: m.id,
     memberCode: m.memberCode,
     memberName: m.name,
     memberPhone: m.mobile ?? '',
-    membershipPlanId: nextMembershipPlanId,
-    lines,
   };
 }
 
@@ -257,7 +219,7 @@ const issuerOf = ({
   receiptFooter,
 });
 
-function toBillingMember(m: Member): BillingMember {
+function toBillingMember(m: MemberDetail): BillingMember {
   return {
     id: m.id,
     memberCode: m.memberCode,
@@ -268,6 +230,7 @@ function toBillingMember(m: Member): BillingMember {
     membershipStartDate: m.membershipStartDate,
     membershipExpiryDate: m.membershipExpiryDate,
     status: m.status,
+    upcomingMemberships: m.upcomingMemberships ?? [],
   };
 }
 
@@ -294,7 +257,7 @@ export default function ReceiptMaker() {
     () => (user && reissueId ? api.getReceipt(reissueId) : Promise.resolve(null)),
     user ? `original:${reissueId}` : '',
   );
-  const prefillMember = useApi<Member | null>(
+  const prefillMember = useApi<MemberDetail | null>(
     () => (admin && memberIdParam && !reissueId ? api.getMember(memberIdParam) : Promise.resolve(null)),
     admin && memberIdParam && !reissueId ? `prefill-member:${memberIdParam}` : '',
   );
@@ -392,7 +355,7 @@ function Editor({
   const initial = original
     ? fromReceipt(original, plans)
     : initialMember
-      ? formWithMember(EMPTY, initialMember, catalogue, plans)
+      ? formWithMember(EMPTY, initialMember)
       : EMPTY;
 
   const [selectedMember, setSelectedMember] = useState<BillingMember | null>(initialMember);
@@ -428,36 +391,39 @@ function Editor({
     }));
   }
 
-  const selectedFixedPlan = fixedPlans.find((p) => p.id === form.membershipPlanId) ?? null;
-  const fixedPlanLine = selectedFixedPlan
-    ? form.lines.find((l) => l.catalogueItemId === selectedFixedPlan.catalogueItemId)
-    : undefined;
+  const fixedPlanByCatId = new Map(fixedPlans.map((p) => [p.catalogueItemId, p]));
+  const selectedFixedPlanLines = form.lines.flatMap((l) => {
+    if (!l.catalogueItemId) return [];
+    const plan = fixedPlanByCatId.get(l.catalogueItemId);
+    return plan ? [{ line: l, plan }] : [];
+  });
   const selectedVariablePlans = variablePlans.filter((vp) =>
     form.lines.some((l) => l.catalogueItemId === vp.catalogueItemId),
   );
   const productLines = form.lines.filter(
-    (l) =>
-      !!l.catalogueItemId &&
-      l.catalogueItemId !== selectedFixedPlan?.catalogueItemId &&
-      !allPlanCatIds.has(l.catalogueItemId),
+    (l) => !!l.catalogueItemId && !allPlanCatIds.has(l.catalogueItemId),
   );
   const extraLegacyPlanLines = form.lines.filter(
     (l) =>
       !!l.catalogueItemId &&
-      l.catalogueItemId !== selectedFixedPlan?.catalogueItemId &&
       allPlanCatIds.has(l.catalogueItemId) &&
+      !fixedPlanByCatId.has(l.catalogueItemId) &&
       !variablePlans.some((vp) => vp.catalogueItemId === l.catalogueItemId),
   );
   const customLines = form.lines.filter((l) => !l.catalogueItemId);
   const shownProductLines = [...extraLegacyPlanLines, ...productLines, ...customLines];
 
+  const fixedPlanCounts = new Map<string, number>();
+  for (const { line, plan } of selectedFixedPlanLines) {
+    fixedPlanCounts.set(plan.name, (fixedPlanCounts.get(plan.name) ?? 0) + Math.max(1, line.quantity || 1));
+  }
   const derivedMembershipType = [
-    ...(selectedFixedPlan ? [selectedFixedPlan.name] : []),
+    ...[...fixedPlanCounts.entries()].map(([name, count]) => (count > 1 ? `${name} (${count})` : name)),
     ...selectedVariablePlans.map((vp) => vp.name),
   ]
     .join(', ')
     .slice(0, 60);
-  const derivedMembershipPlanId = selectedFixedPlan?.id ?? '';
+  const derivedMembershipPlanId = selectedFixedPlanLines[0]?.plan.id ?? '';
 
   // Validate configured rate, sections, and 1-12 month duration for Personal Training / variable services.
   const variableErrorsByCatId = new Map<string, string>();
@@ -539,17 +505,50 @@ function Editor({
       : { catalogueItemId: l.catalogueItemId, quantity: l.quantity };
   });
 
-  // Automatically calculate membership validity ONLY from fixed gym membership plans.
+  // Preview consecutive membership schedule from the member's latest active/upcoming expiry (or today IST).
   // Personal Training duration is informational only and never modifies membership validity.
   const today = todayIst();
-  const derivedValidity = selectedFixedPlan
+  const scheduleAnchor = resolveScheduleAnchorYmd(
+    today,
+    selectedMember
+      ? [
+          selectedMember.membershipExpiryDate,
+          ...(selectedMember.upcomingMemberships ?? []).map((u) => u.expiryDate),
+        ]
+      : [],
+  );
+  const scheduledFixedRows: Array<{
+    lineKey: string;
+    start: string;
+    end: string;
+    status: MembershipPeriodStatus;
+  }> = [];
+  let scheduleCursor = scheduleAnchor;
+  for (const { line, plan } of selectedFixedPlanLines) {
+    const qty = Math.max(1, line.quantity || 1);
+    const periods = previewSequentialSchedule(
+      scheduleCursor,
+      Array.from({ length: qty }, () => ({
+        durationValue: plan.durationValue,
+        durationUnit: plan.durationUnit,
+      })),
+      today,
+    );
+    if (periods.length) {
+      scheduleCursor = periods[periods.length - 1].end;
+      scheduledFixedRows.push({
+        lineKey: line.lineKey,
+        start: periods[0].start,
+        end: periods[periods.length - 1].end,
+        status: periods[0].status,
+      });
+    }
+  }
+  const scheduledByKey = new Map(scheduledFixedRows.map((row) => [row.lineKey, row]));
+  const derivedValidity = scheduledFixedRows.length
     ? {
-        start: today,
-        end: addPlanDuration(
-          today,
-          selectedFixedPlan.durationValue,
-          selectedFixedPlan.durationUnit,
-        ),
+        start: scheduledFixedRows[0].start,
+        end: scheduledFixedRows[scheduledFixedRows.length - 1].end,
       }
     : null;
 
@@ -635,42 +634,44 @@ function Editor({
       }));
       return;
     }
-    setForm((f) => formWithMember(f, m, catalogue, plans));
+    setForm((f) => formWithMember(f, m));
   }
 
-  function selectFixedPlan(planId: string) {
+  function addFixedPlan(planId: string) {
+    if (!planId) return;
     const plan = fixedPlans.find((p) => p.id === planId);
+    if (!plan || !byId.has(plan.catalogueItemId)) return;
+    setForm((f) => ({
+      ...f,
+      membershipPlanId: f.membershipPlanId || plan.id,
+      lines: [
+        ...f.lines,
+        {
+          lineKey: `plan:${crypto.randomUUID()}`,
+          catalogueItemId: plan.catalogueItemId,
+          quantity: 1,
+          quantityText: '1',
+        },
+      ],
+    }));
+    setError(undefined);
+  }
+
+  function removeFixedPlanLine(lineKey: string) {
     setForm((f) => {
-      const prevPlan = fixedPlans.find((p) => p.id === f.membershipPlanId);
-      const withoutPrev = prevPlan
-        ? f.lines.filter((l) => l.catalogueItemId !== prevPlan.catalogueItemId)
-        : f.lines;
-      if (!plan) {
-        return {
-          ...f,
-          membershipPlanId: '',
-          lines: withoutPrev,
-        };
-      }
-      const already = withoutPrev.some((l) => l.catalogueItemId === plan.catalogueItemId);
-      const lines =
-        byId.has(plan.catalogueItemId) && !already
-          ? [
-              {
-                lineKey: plan.catalogueItemId,
-                catalogueItemId: plan.catalogueItemId,
-                quantity: 1,
-                quantityText: '1',
-              },
-              ...withoutPrev,
-            ]
-          : withoutPrev;
+      const nextLines = f.lines.filter((l) => l.lineKey !== lineKey);
+      const firstRemaining = nextLines.find(
+        (l) => l.catalogueItemId && fixedPlanByCatId.has(l.catalogueItemId),
+      );
       return {
         ...f,
-        membershipPlanId: planId,
-        lines,
+        membershipPlanId: firstRemaining?.catalogueItemId
+          ? (fixedPlanByCatId.get(firstRemaining.catalogueItemId)?.id ?? '')
+          : '',
+        lines: nextLines,
       };
     });
+    setError(undefined);
   }
 
   function toggleVariablePlan(plan: MembershipPlan) {
@@ -792,8 +793,7 @@ function Editor({
       return;
     }
     if (firstQuantityError) {
-      const fixedCatId = selectedFixedPlan?.catalogueItemId;
-      if (fixedCatId && quantityErrorsByKey.has(fixedCatId)) {
+      if (selectedFixedPlanLines.some(({ line }) => quantityErrorsByKey.has(line.lineKey))) {
         setServicesOpen(true);
       } else {
         setProductsOpen(true);
@@ -1075,11 +1075,13 @@ function Editor({
     ? `${selectedMember.memberCode} · ${selectedMember.name}`
     : form.memberName.trim() || '-';
 
-  const serviceCount = (selectedFixedPlan ? 1 : 0) + selectedVariablePlans.length;
+  const serviceCount =
+    selectedFixedPlanLines.reduce((sum, { line }) => sum + Math.max(1, line.quantity || 1), 0) +
+    selectedVariablePlans.length;
   const servicesSummary = firstVariableError
     ? firstVariableError
     : derivedMembershipType
-      ? `${derivedMembershipType}${serviceCount > 1 ? ` (${serviceCount})` : ''}`
+      ? `${derivedMembershipType}`
       : 'None selected';
 
   const productsSummary = shownProductLines.length
@@ -1139,23 +1141,32 @@ function Editor({
               <div className="sm:col-span-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="label mb-0" htmlFor="membershipPlanId">
-                    Select Membership Plan
+                    Add Membership Plan
                   </label>
-                  {form.membershipPlanId && (
+                  {selectedFixedPlanLines.length > 0 && (
                     <button
                       type="button"
                       className="text-xs font-medium text-[#51463F] underline underline-offset-2"
-                      onClick={() => selectFixedPlan('')}
+                      onClick={() => {
+                        setForm((f) => ({
+                          ...f,
+                          membershipPlanId: '',
+                          lines: f.lines.filter(
+                            (l) => !l.catalogueItemId || !fixedPlanByCatId.has(l.catalogueItemId),
+                          ),
+                        }));
+                        setError(undefined);
+                      }}
                     >
-                      Clear
+                      Clear plans
                     </button>
                   )}
                 </div>
                 <select
                   id="membershipPlanId"
                   className="input mt-1"
-                  value={form.membershipPlanId}
-                  onChange={(e) => selectFixedPlan(e.target.value)}
+                  value=""
+                  onChange={(e) => addFixedPlan(e.target.value)}
                 >
                   <option value="">Select Membership Plan</option>
                   {fixedPlans.map((p) => (
@@ -1166,55 +1177,61 @@ function Editor({
                 </select>
               </div>
 
-              {selectedFixedPlan && fixedPlanLine && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/70 px-3 py-2.5 sm:col-span-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-[#302B27]">{selectedFixedPlan.name}</p>
-                    <p className="flex items-center gap-1 text-xs text-[#6E654E]">
-                      <Icon name="lock" className="size-3" />
-                      {inr(selectedFixedPlan.price)}
+              {selectedFixedPlanLines.length > 0 && (
+                <div className="space-y-2 sm:col-span-2">
+                  {selectedFixedPlanLines.map(({ line, plan }) => {
+                    const sched = scheduledByKey.get(line.lineKey);
+                    const qLine = fresh ? quotedLine(line.lineKey) : undefined;
+                    return (
+                      <div
+                        key={line.lineKey}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/70 px-3 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="text-sm font-medium text-[#302B27]">
+                            {plan.name}
+                            {line.quantity > 1 ? ` × ${line.quantity}` : ''}
+                          </p>
+                          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6E654E]">
+                            <span className="inline-flex items-center gap-1">
+                              <Icon name="lock" className="size-3" />
+                              {inr(plan.price)}
+                            </span>
+                            {sched && (
+                              <span>
+                                {receiptDay(sched.start)} → {receiptDay(sched.end)} ·{' '}
+                                <span
+                                  className={
+                                    sched.status === 'ACTIVE'
+                                      ? 'font-semibold text-emerald-800'
+                                      : 'font-semibold text-[#51463F]'
+                                  }
+                                >
+                                  {sched.status}
+                                </span>
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        <span className="min-w-20 text-right text-sm font-semibold tabular-nums text-[#302B27]">
+                          {qLine ? inr(qLine.amount) : '…'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn min-h-8 px-2 py-1 text-xs text-red-700"
+                          aria-label={`Remove ${plan.name}`}
+                          onClick={() => removeFixedPlanLine(line.lineKey)}
+                        >
+                          <Icon name="remove" className="size-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {serviceCount > 1 && derivedValidity && (
+                    <p className="text-xs text-[#6E654E]">
+                      Scheduled consecutively through <strong className="text-[#302B27]">{receiptDay(derivedValidity.end)}</strong>.
                     </p>
-                  </div>
-                  <Quantity
-                    textValue={fixedPlanLine.quantityText ?? String(fixedPlanLine.quantity)}
-                    numericValue={fixedPlanLine.quantity}
-                    name={selectedFixedPlan.name}
-                    error={quantityErrorsByKey.get(selectedFixedPlan.catalogueItemId)}
-                    onTextChange={(quantityText) => {
-                      const parsed = validateIntegerInput(quantityText, {
-                        label: 'Quantity',
-                        min: 1,
-                        max: 1000,
-                      });
-                      setLines((ls) =>
-                        ls.map((l) =>
-                          l.catalogueItemId === selectedFixedPlan.catalogueItemId
-                            ? {
-                                ...l,
-                                quantityText,
-                                ...(parsed.value !== undefined ? { quantity: parsed.value } : {}),
-                              }
-                            : l,
-                        ),
-                      );
-                      setError(undefined);
-                    }}
-                    onStep={(quantity) => {
-                      setLines((ls) =>
-                        ls.map((l) =>
-                          l.catalogueItemId === selectedFixedPlan.catalogueItemId
-                            ? { ...l, quantity, quantityText: String(quantity) }
-                            : l,
-                        ),
-                      );
-                      setError(undefined);
-                    }}
-                  />
-                  <span className="min-w-20 text-right text-sm font-semibold tabular-nums text-[#302B27]">
-                    {fresh && quotedLine(selectedFixedPlan.catalogueItemId)
-                      ? inr(quotedLine(selectedFixedPlan.catalogueItemId)!.amount)
-                      : '…'}
-                  </span>
+                  )}
                 </div>
               )}
 

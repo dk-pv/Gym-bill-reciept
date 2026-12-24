@@ -183,7 +183,7 @@ function MembersInner() {
               <input
                 id="mem-search"
                 className="input pl-9"
-                placeholder="Name, Member ID, mobile…"
+                placeholder="Name, Member ID, WhatsApp number…"
                 value={q}
                 onChange={(e) => {
                   setQ(e.target.value);
@@ -295,7 +295,7 @@ function MembersInner() {
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                   <th className="px-4 py-3">Member ID</th>
                   <th className="px-4 py-3">Name</th>
-                  <th className="px-4 py-3">Mobile</th>
+                  <th className="px-4 py-3">WhatsApp Number</th>
                   <th className="px-4 py-3">Plan</th>
                   <th className="px-4 py-3">Start</th>
                   <th className="px-4 py-3">Expiry</th>
