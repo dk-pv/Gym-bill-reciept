@@ -292,7 +292,7 @@ function SavedReceiptsInner({
                       </p>
                       <p className="text-xs text-[#6E654E]">
                         {PAYMENT_LABEL[r.paymentMethod] ?? r.paymentMethod} ·{' '}
-                        {r.createdByName || r.createdByUsername || '-'}
+                        {r.createdByName || '-'}
                         {r.createdByRole ? ` (${r.createdByRole})` : ''}
                       </p>
                       <p className="text-xs text-[#6E654E]">
@@ -377,7 +377,7 @@ function ReceiptTableRows({
         </td>
         <td className="px-4 py-3 text-xs whitespace-nowrap text-[#51463F]">
           <span className="font-medium text-[#302B27]">
-            {r.createdByName || r.createdByUsername || '-'}
+            {r.createdByName || '-'}
           </span>
           {r.createdByRole && (
             <span className="ml-1.5 chip bg-[#F1F0E9] px-1.5 py-0 text-[10px] text-[#6E654E]">
@@ -478,7 +478,7 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
           <div>
             <span className="text-[#6E654E]">Created by:</span>{' '}
             <strong className="text-[#302B27]">
-              {r.createdByName || r.createdByUsername || '-'}
+              {r.createdByName || '-'}
               {r.createdByRole ? ` (${r.createdByRole})` : ''}
             </strong>
           </div>

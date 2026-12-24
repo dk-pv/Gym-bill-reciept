@@ -14,7 +14,7 @@ import { Icon, type IconName } from '@/components/icon';
 import { MemberDetailsFields } from '@/components/member-selector';
 import { NumericInput } from '@/components/numeric-input';
 import { ReceiptActions } from '@/components/receipt-actions';
-import { validateIntegerInput } from '@/lib/numeric';
+import { validateDecimalInput, validateIntegerInput } from '@/lib/numeric';
 import { ReceiptMakerSkeleton } from '@/components/skeletons';
 
 const BillingMemberModal = dynamic(
@@ -61,7 +61,10 @@ const optional = (s: string) => s.trim() || undefined;
 const money = (s: string) => (MONEY.test(s) ? s : undefined);
 
 interface FormLine {
-  catalogueItemId: string;
+  lineKey: string;
+  catalogueItemId?: string;
+  customName?: string;
+  customAmountText?: string;
   quantity: number;
   quantityText?: string;
   ptSections?: number;
@@ -119,17 +122,29 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
     memberPhone: r.memberPhone ?? '',
     membershipPlanId: primaryPlanId,
     lines: r.items.map((i) => {
+      if (!i.catalogueItemId) {
+        return {
+          lineKey: `custom:${i.id}`,
+          customName: i.name,
+          customAmountText: i.unitPrice,
+          quantity: i.quantity,
+          quantityText: String(i.quantity),
+        };
+      }
       const isVar = variableCatIds.has(i.catalogueItemId) || isPersonalTraining(i.name);
       return isVar
         ? {
+            lineKey: i.catalogueItemId,
             catalogueItemId: i.catalogueItemId,
             quantity: 1,
             ptSections: i.ptSections ?? 1,
             ptDurationMonths: i.ptDurationMonths ?? 1,
           }
         : {
+            lineKey: i.catalogueItemId,
             catalogueItemId: i.catalogueItemId,
             quantity: i.quantity,
+            quantityText: String(i.quantity),
           };
     }),
     discount: r.discount === '0' ? '' : r.discount,
@@ -164,7 +179,7 @@ function formWithMember(
       const already = withoutPrev.some((l) => l.catalogueItemId === plan.catalogueItemId);
       lines = already
         ? withoutPrev
-        : [{ catalogueItemId: plan.catalogueItemId, quantity: 1 }, ...withoutPrev];
+        : [{ lineKey: plan.catalogueItemId, catalogueItemId: plan.catalogueItemId, quantity: 1 }, ...withoutPrev];
       nextMembershipPlanId = fixedPlanIds.has(plan.id) ? plan.id : base.membershipPlanId;
     } else {
       const already = lines.some((l) => l.catalogueItemId === plan.catalogueItemId);
@@ -173,6 +188,7 @@ function formWithMember(
         : [
             ...lines,
             {
+              lineKey: plan.catalogueItemId,
               catalogueItemId: plan.catalogueItemId,
               quantity: 1,
               ptSections: 1,
@@ -301,9 +317,6 @@ export default function ReceiptMaker() {
   if (!catalogue.data || !plans.data || !settings.data || original.loading || prefillMember.loading) {
     return <ReceiptMakerSkeleton />;
   }
-  if (!catalogue.data.length) {
-    return <p className="notice">No items available.</p>;
-  }
   return (
     <Editor
       key={`${reissueId}:${memberIdParam}:${prefillMember.data?.id ?? ''}:${run}`}
@@ -362,8 +375,11 @@ function Editor({
   const [manageProducts, setManageProducts] = useState(false);
   const [createMemberOpen, setCreateMemberOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
-  const [productsOpen, setProductsOpen] = useState(false);
+  const [productsOpen, setProductsOpen] = useState(() => catalogue.length === 0 && plans.length === 0);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [customDraftName, setCustomDraftName] = useState('');
+  const [customDraftAmount, setCustomDraftAmount] = useState('');
+  const [customDraftError, setCustomDraftError] = useState<string>();
 
   const byId = new Map(catalogue.map((i) => [i.id, i]));
   const fixedPlans = plans.filter((p) => p.pricingType === 'FIXED');
@@ -420,15 +436,20 @@ function Editor({
     form.lines.some((l) => l.catalogueItemId === vp.catalogueItemId),
   );
   const productLines = form.lines.filter(
-    (l) => l.catalogueItemId !== selectedFixedPlan?.catalogueItemId && !allPlanCatIds.has(l.catalogueItemId),
+    (l) =>
+      !!l.catalogueItemId &&
+      l.catalogueItemId !== selectedFixedPlan?.catalogueItemId &&
+      !allPlanCatIds.has(l.catalogueItemId),
   );
   const extraLegacyPlanLines = form.lines.filter(
     (l) =>
+      !!l.catalogueItemId &&
       l.catalogueItemId !== selectedFixedPlan?.catalogueItemId &&
       allPlanCatIds.has(l.catalogueItemId) &&
       !variablePlans.some((vp) => vp.catalogueItemId === l.catalogueItemId),
   );
-  const shownProductLines = [...extraLegacyPlanLines, ...productLines];
+  const customLines = form.lines.filter((l) => !l.catalogueItemId);
+  const shownProductLines = [...extraLegacyPlanLines, ...productLines, ...customLines];
 
   const derivedMembershipType = [
     ...(selectedFixedPlan ? [selectedFixedPlan.name] : []),
@@ -440,8 +461,27 @@ function Editor({
 
   // Validate configured rate, sections, and 1-12 month duration for Personal Training / variable services.
   const variableErrorsByCatId = new Map<string, string>();
-  const quantityErrorsByCatId = new Map<string, string>();
+  const quantityErrorsByKey = new Map<string, string>();
+  const customErrorsByKey = new Map<string, { name?: string; amount?: string }>();
   for (const l of form.lines) {
+    if (!l.catalogueItemId) {
+      const nameErr = !l.customName?.trim() ? 'Enter an item description.' : undefined;
+      const amtCheck = validateDecimalInput(l.customAmountText ?? '', {
+        label: 'Amount',
+        allowZero: false,
+      });
+      if (nameErr || amtCheck.error) {
+        customErrorsByKey.set(l.lineKey, { name: nameErr, amount: amtCheck.error });
+      }
+      const qtyCheck = validateIntegerInput(
+        l.quantityText ?? String(l.quantity),
+        { label: 'Quantity', min: 1, max: 1000 },
+      );
+      if (qtyCheck.error) {
+        quantityErrorsByKey.set(l.lineKey, qtyCheck.error);
+      }
+      continue;
+    }
     const item = byId.get(l.catalogueItemId);
     if (item?.membershipPlan?.pricingType === 'VARIABLE') {
       if (Number(item.price) <= 0) {
@@ -468,14 +508,23 @@ function Editor({
         { label: 'Quantity', min: 1, max: 1000 },
       );
       if (qtyCheck.error) {
-        quantityErrorsByCatId.set(l.catalogueItemId, qtyCheck.error);
+        quantityErrorsByKey.set(l.lineKey, qtyCheck.error);
       }
     }
   }
   const firstVariableError = variableErrorsByCatId.values().next().value;
-  const firstQuantityError = quantityErrorsByCatId.values().next().value;
+  const firstCustomEntry = customErrorsByKey.values().next().value;
+  const firstCustomError = firstCustomEntry?.name ?? firstCustomEntry?.amount;
+  const firstQuantityError = quantityErrorsByKey.values().next().value;
 
   const quoteItems: ReceiptLineInput[] = form.lines.map((l) => {
+    if (!l.catalogueItemId) {
+      return {
+        customName: l.customName?.trim() ?? '',
+        unitPrice: l.customAmountText?.trim() ?? '',
+        quantity: l.quantity,
+      };
+    }
     const item = byId.get(l.catalogueItemId);
     const isVariable =
       item?.membershipPlan?.pricingType === 'VARIABLE' ||
@@ -512,7 +561,7 @@ function Editor({
     amountReceived: cash ? money(form.amountReceived) : undefined,
   };
   const quoteKey =
-    form.lines.length && !firstVariableError && !firstQuantityError
+    form.lines.length && !firstVariableError && !firstCustomError && !firstQuantityError
       ? JSON.stringify(quoteInput)
       : '';
   const debounced = useDebounced(quoteKey, 200);
@@ -539,6 +588,7 @@ function Editor({
   const itemsError = quote.error && !discountError ? quote.error : undefined;
 
   const pricesChanged = !!shown?.lines.some((l) => {
+    if (!l.catalogueItemId) return false;
     const item = byId.get(l.catalogueItemId);
     if (!item || item.membershipPlan?.pricingType === 'VARIABLE') return false;
     return Number(item.price) !== Number(l.unitPrice);
@@ -605,7 +655,15 @@ function Editor({
       const already = withoutPrev.some((l) => l.catalogueItemId === plan.catalogueItemId);
       const lines =
         byId.has(plan.catalogueItemId) && !already
-          ? [{ catalogueItemId: plan.catalogueItemId, quantity: 1 }, ...withoutPrev]
+          ? [
+              {
+                lineKey: plan.catalogueItemId,
+                catalogueItemId: plan.catalogueItemId,
+                quantity: 1,
+                quantityText: '1',
+              },
+              ...withoutPrev,
+            ]
           : withoutPrev;
       return {
         ...f,
@@ -629,6 +687,7 @@ function Editor({
         lines: [
           ...f.lines,
           {
+            lineKey: plan.catalogueItemId,
             catalogueItemId: plan.catalogueItemId,
             quantity: 1,
             ptSections: 1,
@@ -649,8 +708,39 @@ function Editor({
             const nextQty = Math.min(l.quantity + 1, 1000);
             return { ...l, quantity: nextQty, quantityText: String(nextQty) };
           })
-        : [...ls, { catalogueItemId: id, quantity: 1, quantityText: '1' }],
+        : [...ls, { lineKey: id, catalogueItemId: id, quantity: 1, quantityText: '1' }],
     );
+  }
+
+  function addCustomItem() {
+    const desc = customDraftName.trim();
+    if (!desc) {
+      setCustomDraftError('Enter an item description.');
+      return;
+    }
+    const amtCheck = validateDecimalInput(customDraftAmount, {
+      label: 'Amount',
+      allowZero: false,
+    });
+    if (amtCheck.error || !amtCheck.value) {
+      setCustomDraftError(amtCheck.error ?? 'Enter a valid amount.');
+      return;
+    }
+    const lineKey = `custom:${crypto.randomUUID()}`;
+    setLines((ls) => [
+      ...ls,
+      {
+        lineKey,
+        customName: desc,
+        customAmountText: amtCheck.value,
+        quantity: 1,
+        quantityText: '1',
+      },
+    ]);
+    setCustomDraftName('');
+    setCustomDraftAmount('');
+    setCustomDraftError(undefined);
+    setError(undefined);
   }
 
   async function reset() {
@@ -695,9 +785,15 @@ function Editor({
       setError(firstVariableError);
       return;
     }
+    if (firstCustomError) {
+      setProductsOpen(true);
+      flushSync(() => setView('edit'));
+      setError(firstCustomError);
+      return;
+    }
     if (firstQuantityError) {
       const fixedCatId = selectedFixedPlan?.catalogueItemId;
-      if (fixedCatId && quantityErrorsByCatId.has(fixedCatId)) {
+      if (fixedCatId && quantityErrorsByKey.has(fixedCatId)) {
         setServicesOpen(true);
       } else {
         setProductsOpen(true);
@@ -853,7 +949,10 @@ function Editor({
     reissuedAs: null,
   };
 
-  const quoted = (id: string) => shown?.lines.find((l) => l.catalogueItemId === id);
+  const quotedLine = (lineKey: string) => {
+    const idx = form.lines.findIndex((l) => l.lineKey === lineKey);
+    return idx >= 0 ? shown?.lines[idx] : undefined;
+  };
   const q = confirm?.quote;
   const short = !!q && Number(q.amountReceived) < Number(q.total);
   const methodLabel = PAYMENT_METHODS.find((m) => m.value === form.paymentMethod)?.label ?? '';
@@ -925,7 +1024,7 @@ function Editor({
           </p>
           <p className="text-xs text-[#51463F]">
             {receiptDate(saved.issuedAt)}, {receiptTime(saved.issuedAt)} IST ·{' '}
-            {saved.createdByName || saved.createdByUsername || 'Staff'}
+            {saved.createdByName || 'Staff'}
           </p>
           {saved.items
             .filter((item) => item.ptSections && item.ptDurationMonths && item.ptRatePerSection)
@@ -1026,6 +1125,17 @@ function Editor({
               open={servicesOpen}
               onToggle={setServicesOpen}
             >
+              {fixedPlans.length === 0 && variablePlans.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/60 px-3 py-2.5 text-sm text-[#6E654E] sm:col-span-2">
+                  <span>No membership plans yet.</span>
+                  {admin && (
+                    <Link href="/plans" className="btn min-h-8 px-2.5 py-1 text-xs">
+                      Add Membership Plan
+                    </Link>
+                  )}
+                </div>
+              ) : (
+                <>
               <div className="sm:col-span-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="label mb-0" htmlFor="membershipPlanId">
@@ -1069,7 +1179,7 @@ function Editor({
                     textValue={fixedPlanLine.quantityText ?? String(fixedPlanLine.quantity)}
                     numericValue={fixedPlanLine.quantity}
                     name={selectedFixedPlan.name}
-                    error={quantityErrorsByCatId.get(selectedFixedPlan.catalogueItemId)}
+                    error={quantityErrorsByKey.get(selectedFixedPlan.catalogueItemId)}
                     onTextChange={(quantityText) => {
                       const parsed = validateIntegerInput(quantityText, {
                         label: 'Quantity',
@@ -1101,8 +1211,8 @@ function Editor({
                     }}
                   />
                   <span className="min-w-20 text-right text-sm font-semibold tabular-nums text-[#302B27]">
-                    {fresh && quoted(selectedFixedPlan.catalogueItemId)
-                      ? inr(quoted(selectedFixedPlan.catalogueItemId)!.amount)
+                    {fresh && quotedLine(selectedFixedPlan.catalogueItemId)
+                      ? inr(quotedLine(selectedFixedPlan.catalogueItemId)!.amount)
                       : '…'}
                   </span>
                 </div>
@@ -1113,7 +1223,7 @@ function Editor({
                   {variablePlans.map((vp) => {
                     const line = form.lines.find((l) => l.catalogueItemId === vp.catalogueItemId);
                     const feeErr = line ? variableErrorsByCatId.get(vp.catalogueItemId) : undefined;
-                    const lineAmount = line && fresh ? quoted(vp.catalogueItemId)?.amount : undefined;
+                    const lineAmount = line && fresh ? quotedLine(vp.catalogueItemId)?.amount : undefined;
                     return (
                       <div
                         key={vp.id}
@@ -1260,6 +1370,8 @@ function Editor({
                   })}
                 </div>
               )}
+                </>
+              )}
 
               {derivedValidity && (
                 <div className="locked flex flex-wrap items-center justify-between gap-2 text-xs sm:col-span-2">
@@ -1271,57 +1383,177 @@ function Editor({
               )}
             </Panel>
 
-            {/* 3. Products */}
+            {/* 3. Products & Custom Items */}
             <Panel
               icon="products"
-              title="Products"
+              title="Products & Items"
               summary={productsSummary}
               open={productsOpen}
               onToggle={setProductsOpen}
             >
               <div className="space-y-3 sm:col-span-2">
-                <div>
-                  <label className="label" htmlFor="selectProduct">Select Product</label>
-                  <select
-                    id="selectProduct"
-                    className="input"
-                    value=""
-                    onChange={(e) => addProduct(e.target.value)}
-                  >
-                    <option value="">Select Product</option>
-                    {standaloneProducts.map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {displayCatalogueName(i.name)} ({inr(i.price)})
-                      </option>
-                    ))}
-                  </select>
+                {standaloneProducts.length > 0 ? (
+                  <div>
+                    <label className="label" htmlFor="selectProduct">Select Product</label>
+                    <select
+                      id="selectProduct"
+                      className="input"
+                      value=""
+                      onChange={(e) => addProduct(e.target.value)}
+                    >
+                      <option value="">Select Product</option>
+                      {standaloneProducts.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {displayCatalogueName(i.name)} ({inr(i.price)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/60 px-3 py-2 text-xs text-[#6E654E]">
+                    <span>No products yet.</span>
+                    {admin && (
+                      <Link href="/products" className="font-medium text-[#51463F] underline underline-offset-2">
+                        Add Product
+                      </Link>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-2 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/45 p-3">
+                  <p className="text-xs font-semibold text-[#51463F]">Custom Item</p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end">
+                    <div>
+                      <label className="label" htmlFor="customItemName">Item Description</label>
+                      <input
+                        id="customItemName"
+                        className="input bg-white"
+                        maxLength={120}
+                        value={customDraftName}
+                        onChange={(e) => {
+                          setCustomDraftName(e.target.value);
+                          if (customDraftError) setCustomDraftError(undefined);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addCustomItem();
+                          }
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="label" htmlFor="customItemAmount">Amount (₹)</label>
+                      <NumericInput
+                        id="customItemAmount"
+                        mode="decimal"
+                        className="input bg-white"
+                        value={customDraftAmount}
+                        onValueChange={(val) => {
+                          setCustomDraftAmount(val);
+                          if (customDraftError) setCustomDraftError(undefined);
+                        }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn min-h-10 border-[#B6A369] bg-[#E2DCC7]/70 px-3 text-xs font-semibold text-[#302B27] hover:bg-[#E2DCC7]"
+                      onClick={addCustomItem}
+                    >
+                      <Icon name="plus" className="size-3.5" />
+                      Add Item
+                    </button>
+                  </div>
+                  {customDraftError && (
+                    <p className="text-xs text-red-700" role="alert">
+                      {customDraftError}
+                    </p>
+                  )}
                 </div>
 
                 {shownProductLines.length > 0 && (
                   <ul className="divide-y divide-[#EEE9DC] rounded-lg border border-[#DDD6C5]">
                     {shownProductLines.map((line) => {
-                      const item = byId.get(line.catalogueItemId);
-                      const name = item?.name ?? 'Product';
-                      const amount = fresh ? quoted(line.catalogueItemId)?.amount : undefined;
-                      const unitPrice = quoted(line.catalogueItemId)?.unitPrice ?? item?.price;
+                      const isCustom = !line.catalogueItemId;
+                      const item = line.catalogueItemId ? byId.get(line.catalogueItemId) : undefined;
+                      const name = isCustom ? (line.customName ?? 'Custom Item') : (item?.name ?? 'Product');
+                      const amount = fresh ? quotedLine(line.lineKey)?.amount : undefined;
+                      const unitPrice = quotedLine(line.lineKey)?.unitPrice ?? item?.price;
+                      const cErr = isCustom ? customErrorsByKey.get(line.lineKey) : undefined;
                       return (
-                        <li key={line.catalogueItemId} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-                          <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
-                            <p className="text-sm font-medium break-words text-[#302B27]">
-                              {item ? displayCatalogueName(item.name) : <span className="text-red-700">Unavailable</span>}
-                            </p>
-                            {unitPrice && (
-                              <p className="flex items-center gap-1 text-xs text-[#6E654E]">
-                                <Icon name="lock" className="size-3" />
-                                {inr(unitPrice)}
+                        <li key={line.lineKey} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+                          {isCustom ? (
+                            <div className="grid min-w-0 basis-full gap-2 sm:flex-1 sm:basis-0 sm:grid-cols-[minmax(0,1fr)_7.5rem]">
+                              <div>
+                                <label className="sr-only" htmlFor={`cname-${line.lineKey}`}>
+                                  Item description
+                                </label>
+                                <input
+                                  id={`cname-${line.lineKey}`}
+                                  className="input min-h-9 py-1 text-sm"
+                                  maxLength={120}
+                                  aria-invalid={!!cErr?.name}
+                                  value={line.customName ?? ''}
+                                  onChange={(e) => {
+                                    const customName = e.target.value;
+                                    setLines((ls) =>
+                                      ls.map((l) =>
+                                        l.lineKey === line.lineKey ? { ...l, customName } : l,
+                                      ),
+                                    );
+                                    setError(undefined);
+                                  }}
+                                />
+                                {cErr?.name && (
+                                  <p className="mt-0.5 text-xs text-red-700" role="alert">
+                                    {cErr.name}
+                                  </p>
+                                )}
+                              </div>
+                              <div>
+                                <label className="sr-only" htmlFor={`camt-${line.lineKey}`}>
+                                  Item amount
+                                </label>
+                                <NumericInput
+                                  id={`camt-${line.lineKey}`}
+                                  mode="decimal"
+                                  className="input min-h-9 py-1 text-sm"
+                                  error={cErr?.amount}
+                                  value={line.customAmountText ?? ''}
+                                  onValueChange={(customAmountText) => {
+                                    setLines((ls) =>
+                                      ls.map((l) =>
+                                        l.lineKey === line.lineKey ? { ...l, customAmountText } : l,
+                                      ),
+                                    );
+                                    setError(undefined);
+                                  }}
+                                />
+                                {cErr?.amount && (
+                                  <p className="mt-0.5 text-xs text-red-700" role="alert">
+                                    {cErr.amount}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+                              <p className="text-sm font-medium break-words text-[#302B27]">
+                                {item ? displayCatalogueName(item.name) : <span className="text-red-700">Unavailable</span>}
                               </p>
-                            )}
-                          </div>
+                              {unitPrice && (
+                                <p className="flex items-center gap-1 text-xs text-[#6E654E]">
+                                  <Icon name="lock" className="size-3" />
+                                  {inr(unitPrice)}
+                                </p>
+                              )}
+                            </div>
+                          )}
                           <Quantity
                             textValue={line.quantityText ?? String(line.quantity)}
                             numericValue={line.quantity}
                             name={name}
-                            error={quantityErrorsByCatId.get(line.catalogueItemId)}
+                            error={quantityErrorsByKey.get(line.lineKey)}
                             onTextChange={(quantityText) => {
                               const parsed = validateIntegerInput(quantityText, {
                                 label: 'Quantity',
@@ -1330,7 +1562,7 @@ function Editor({
                               });
                               setLines((ls) =>
                                 ls.map((l) =>
-                                  l.catalogueItemId === line.catalogueItemId
+                                  l.lineKey === line.lineKey
                                     ? {
                                         ...l,
                                         quantityText,
@@ -1346,7 +1578,7 @@ function Editor({
                             onStep={(quantity) => {
                               setLines((ls) =>
                                 ls.map((l) =>
-                                  l.catalogueItemId === line.catalogueItemId
+                                  l.lineKey === line.lineKey
                                     ? { ...l, quantity, quantityText: String(quantity) }
                                     : l,
                                 ),
@@ -1362,7 +1594,7 @@ function Editor({
                             className="grid size-9 place-items-center rounded-md text-[#887E63] hover:bg-red-50 hover:text-red-700"
                             aria-label={`Remove ${name}`}
                             onClick={() =>
-                              setLines((ls) => ls.filter((l) => l.catalogueItemId !== line.catalogueItemId))
+                              setLines((ls) => ls.filter((l) => l.lineKey !== line.lineKey))
                             }
                           >
                             <Icon name="remove" />
@@ -1735,10 +1967,11 @@ function Editor({
               {derivedValidity && <Pair k="Valid Thru" v={receiptDay(derivedValidity.end)} />}
             </dl>
             <dl className="space-y-0.5 border-t border-[#DDD6C5] pt-2">
-              {q.lines.map((l) => {
+              {q.lines.map((l, idx) => {
                 const isVar =
-                  byId.get(l.catalogueItemId)?.membershipPlan?.pricingType === 'VARIABLE' ||
-                  isPersonalTraining(l.name);
+                  (l.catalogueItemId
+                    ? byId.get(l.catalogueItemId)?.membershipPlan?.pricingType === 'VARIABLE'
+                    : false) || isPersonalTraining(l.name);
                 const ptDetail = ptBreakdownLabel(
                   l.ptSections,
                   l.ptDurationMonths,
@@ -1746,7 +1979,7 @@ function Editor({
                 );
                 return (
                   <Pair
-                    key={l.catalogueItemId}
+                    key={`${l.catalogueItemId ?? 'custom'}-${idx}`}
                     k={ptDetail ? `${l.name} (${ptDetail})` : isVar ? l.name : `${l.name} × ${l.quantity}`}
                     v={inr(l.amount)}
                   />

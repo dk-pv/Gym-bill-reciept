@@ -95,7 +95,7 @@ export default function StaffManagementPage() {
           <input
             id="staff-search"
             className="input pl-9"
-            placeholder="Name, username, or mobile…"
+            placeholder="Name, email, or mobile…"
             value={q}
             onChange={(e) => {
               setQ(e.target.value);
@@ -125,8 +125,8 @@ export default function StaffManagementPage() {
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#DDD6C5] bg-[#E2DCC7]/40 text-xs font-semibold text-[#51463F]">
-                    <th className="px-4 py-3">Staff Name</th>
-                    <th className="px-4 py-3">Username</th>
+                    <th className="px-4 py-3">Name</th>
+                    <th className="px-4 py-3">Email</th>
                     <th className="px-4 py-3">Mobile Number</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Created</th>
@@ -143,8 +143,8 @@ export default function StaffManagementPage() {
                           {s.fullName}
                         </Link>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-[#51463F]">
-                        {s.username}
+                      <td className="px-4 py-3 text-xs text-[#51463F]">
+                        {s.email ?? '-'}
                       </td>
                       <td className="px-4 py-3 text-xs text-[#51463F]">
                         {formatDisplayPhone(s.mobile)}
@@ -222,7 +222,7 @@ export default function StaffManagementPage() {
                     >
                       {s.fullName}
                     </Link>
-                    <p className="font-mono text-xs text-[#6E654E]">@{s.username}</p>
+                    <p className="truncate text-xs text-[#6E654E]">{s.email ?? '-'}</p>
                     {s.mobile && (
                       <p className="text-xs text-[#51463F]">
                         {formatDisplayPhone(s.mobile)}
@@ -350,7 +350,7 @@ function StaffFormModal({
   const toast = useToast();
   const dialog = useRef<HTMLDialogElement>(null);
   const [fullName, setFullName] = useState(staff?.fullName ?? '');
-  const [username, setUsername] = useState(staff?.username ?? '');
+  const [email, setEmail] = useState(staff?.email ?? '');
   const [mobile, setMobile] = useState(staff?.mobile ?? '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -366,9 +366,11 @@ function StaffFormModal({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(undefined);
-    if (!fullName.trim()) return setError('Full name is required.');
-    if (!/^[a-zA-Z0-9._-]{3,50}$/.test(username.trim())) {
-      return setError('Username must be 3-50 characters.');
+    const trimmedName = fullName.trim();
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!trimmedName) return setError('Name is required.');
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return setError('Please enter a valid email address.');
     }
     const mobileErr = validateInternationalPhone(mobile);
     if (mobileErr) return setError(mobileErr);
@@ -382,15 +384,15 @@ function StaffFormModal({
     try {
       if (staff) {
         await api.updateStaff(staff.id, {
-          fullName: fullName.trim(),
-          username: username.trim().toLowerCase(),
+          fullName: trimmedName,
+          email: normalizedEmail,
           mobile: mobile.trim() || null,
         });
         toast.success('Staff updated.');
       } else {
         await api.createStaff({
-          fullName: fullName.trim(),
-          username: username.trim().toLowerCase(),
+          fullName: trimmedName,
+          email: normalizedEmail,
           ...(mobile.trim() ? { mobile: mobile.trim() } : {}),
           password,
           confirmPassword,
@@ -416,7 +418,7 @@ function StaffFormModal({
       <form className="space-y-3.5" onSubmit={submit}>
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-[#302B27]">
-            {staff ? `Edit Staff · ${staff.username}` : 'Create Staff Account'}
+            {staff ? `Edit Staff · ${staff.fullName}` : 'Create Staff Account'}
           </h2>
           <button
             type="button"
@@ -430,7 +432,7 @@ function StaffFormModal({
         </div>
 
         <div>
-          <label className="label" htmlFor="st-fullname">Full Name *</label>
+          <label className="label" htmlFor="st-fullname">Name *</label>
           <input
             id="st-fullname"
             className="input"
@@ -443,16 +445,17 @@ function StaffFormModal({
         </div>
 
         <div>
-          <label className="label" htmlFor="st-username">Username *</label>
+          <label className="label" htmlFor="st-email">Email Address *</label>
           <input
-            id="st-username"
+            id="st-email"
+            type="email"
             className="input"
             required
-            maxLength={50}
+            maxLength={160}
             autoCapitalize="none"
             autoCorrect="off"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
           />
         </div>
 
@@ -576,7 +579,7 @@ function ResetPasswordModal({
     setBusy(true);
     try {
       await api.resetStaffPassword(staff.id, password, confirmPassword);
-      toast.success(`Password reset for ${staff.username}. Active sessions revoked.`);
+      toast.success(`Password reset for ${staff.fullName}. Active sessions revoked.`);
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -594,7 +597,7 @@ function ResetPasswordModal({
     >
       <form className="space-y-3.5" onSubmit={submit}>
         <h2 className="text-lg font-semibold text-[#302B27]">
-          Reset Password · {staff.username}
+          Reset Password · {staff.fullName}
         </h2>
         <p className="text-xs text-[#6E654E]">
           Active sessions for this staff member will be signed out immediately.

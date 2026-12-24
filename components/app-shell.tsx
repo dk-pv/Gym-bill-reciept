@@ -128,7 +128,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [authLoading, user, router]);
 
   const homeHref = isAdmin ? '/dashboard' : '/';
-  const displayName = user ? user.fullName?.trim() || user.username : '';
+  const displayName = user ? user.fullName?.trim() || user.email || 'User' : '';
 
   return (
     <HealthContext value={value}>
@@ -172,7 +172,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Suspense fallback={null}>
                     <AdminAccountMenu
                       displayName={displayName}
-                      username={user.username}
+                      email={user.email ?? ''}
                       role={user.role}
                       onSignOut={() => void signOut()}
                     />
@@ -270,12 +270,12 @@ function RouteChildrenVisibility({
 
 function AdminAccountMenu({
   displayName,
-  username,
+  email,
   role,
   onSignOut,
 }: {
   displayName: string;
-  username: string;
+  email: string;
   role: string;
   onSignOut: () => void;
 }) {
@@ -335,8 +335,9 @@ function AdminAccountMenu({
         >
           <div className="border-b border-[#EEE9DC] bg-[#F1F0E9]/70 px-3.5 py-2.5 text-xs">
             <p className="truncate font-semibold text-[#302B27]">{displayName}</p>
-            <p className="text-[11px] text-[#6E654E]">
-              @{username} · <span className="uppercase">{role}</span>
+            <p className="truncate text-[11px] text-[#6E654E]">
+              {email ? `${email} · ` : ''}
+              <span className="uppercase">{role}</span>
             </p>
           </div>
 

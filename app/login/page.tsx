@@ -22,7 +22,7 @@ export default function LoginPage() {
   const toast = useToast();
   const { user, loading: authLoading, setUser } = useAuth();
 
-  const [identifier, setIdentifier] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,14 +36,17 @@ export default function LoginPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const id = identifier.trim();
-    if (!id) return setError('Username is required.');
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) return setError('Email address is required.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return setError('Please enter a valid email address.');
+    }
     if (!password) return setError('Password is required.');
 
     setBusy(true);
     setError(undefined);
     try {
-      await api.login(id, password);
+      await api.login(normalizedEmail, password);
       // Confirm the browser stored and sent the HttpOnly cookie before navigating,
       // preventing redirect/401 storms when strict privacy modes block cross-site cookies.
       const verified = await api.verifySession();
@@ -105,22 +108,23 @@ export default function LoginPage() {
           </Suspense>
 
           <div>
-            <label className="label" htmlFor="login-username">
-              Username
+            <label className="label" htmlFor="login-email">
+              Email Address
             </label>
             <input
-              id="login-username"
+              id="login-email"
+              type="email"
               className="input min-h-11"
-              autoComplete="username"
+              autoComplete="email"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
               required
               autoFocus
               disabled={busy}
-              value={identifier}
+              value={email}
               onChange={(e) => {
-                setIdentifier(e.target.value);
+                setEmail(e.target.value);
                 setError(undefined);
               }}
             />

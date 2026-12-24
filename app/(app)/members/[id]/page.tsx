@@ -288,7 +288,7 @@ function MemberDetailInner() {
                     <p className="font-medium text-slate-900">{r.receiptNumber}</p>
                     <p className="text-xs text-[#6E654E]">
                       {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)} · {r.paymentMethod}
-                      {r.createdByUsername ? ` · ${r.createdByUsername}` : ''}
+                      {r.createdByName ? ` · ${r.createdByName}` : ''}
                       {r.membershipType ? ` · ${r.membershipType}` : ''}
                     </p>
                   </div>

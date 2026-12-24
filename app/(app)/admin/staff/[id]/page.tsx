@@ -53,7 +53,9 @@ function StaffDetailInner() {
         </Link>
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold text-[#302B27]">{s.fullName}</h1>
-          <span className="chip bg-[#E2DCC7] font-mono text-xs text-[#51463F]">@{s.username}</span>
+          {s.email && (
+            <span className="chip bg-[#E2DCC7] text-xs text-[#51463F]">{s.email}</span>
+          )}
           <span
             className={`chip ${
               s.active ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'

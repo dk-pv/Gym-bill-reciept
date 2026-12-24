@@ -32,7 +32,6 @@ export type AssetKind = 'LOGO' | 'HEADER_IMAGE' | 'RECEIPT_ASSET';
 
 export interface AdminUser {
   id: string;
-  username: string;
   fullName?: string | null;
   email: string | null;
   mobile?: string | null;
@@ -43,7 +42,6 @@ export interface AdminUser {
 
 export interface StaffMember {
   id: string;
-  username: string;
   fullName: string;
   email: string | null;
   mobile: string | null;
@@ -57,7 +55,7 @@ export interface StaffMember {
 
 export interface CreateStaffInput {
   fullName: string;
-  username: string;
+  email: string;
   mobile?: string;
   password: string;
   confirmPassword: string;
@@ -66,13 +64,12 @@ export interface CreateStaffInput {
 
 export interface UpdateStaffInput {
   fullName?: string;
-  username?: string;
+  email?: string;
   mobile?: string | null;
 }
 
 export interface AdminAccount {
   id: string;
-  username: string;
   fullName: string;
   email: string | null;
   mobile: string | null;
@@ -347,9 +344,10 @@ export interface CatalogueItem {
 }
 
 export interface ReceiptLineInput {
-  catalogueItemId: string;
+  catalogueItemId?: string | null;
+  customName?: string;
   quantity: number;
-  /** Rejected on server; prices always come from database configuration. */
+  /** Rejected on server for catalogue items; required (> 0) for manual custom items. */
   unitPrice?: Money;
   /** Required when the selected item is Personal Training (VARIABLE-priced plan). */
   ptSections?: number;
@@ -390,7 +388,7 @@ interface Totals {
 
 /** A receipt line's server-calculated values. */
 interface LineValues {
-  catalogueItemId: string;
+  catalogueItemId: string | null;
   name: string;
   sacCode: string | null;
   unitPrice: Money;

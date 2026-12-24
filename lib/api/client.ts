@@ -221,10 +221,10 @@ export const logoUrl = (sha256: string) => `${API_URL}/logos/${sha256}`;
 export const api = {
   /** 200 when the database is reachable and set up; a 503's body says which (`database`, `schema`). */
   health: () => request<{ status: 'ok' }>('/health'),
-  login: async (identifier: string, password: string) => {
+  login: async (email: string, password: string) => {
     const user = await request<AdminUser>('/auth/login', {
       method: 'POST',
-      json: { identifier, password },
+      json: { email, password },
       retryAuth: false,
     });
     resetAuthRefreshState();
