@@ -91,11 +91,6 @@ export function BnbReceipt({ r }: { r: Receipt }) {
             </p>
           </>
         )}
-        {r.status === 'VOID' && (
-          <p className="c" style={{ fontSize: '1.2em' }}>
-            *** VOID *** {r.voidReason}
-          </p>
-        )}
         <Rule />
         {/* As on the reference receipt, the receipt number is not printed (see receipt-pdf.ts). */}
         <Row left={`DATE: ${receiptDate(r.issuedAt)}`} right={`TIME: ${receiptTime(r.issuedAt)}`} />

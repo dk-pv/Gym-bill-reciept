@@ -122,22 +122,13 @@ function StaffDetailInner() {
               {s.receipts.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
                   <div>
-                    <p className="flex flex-wrap items-center gap-2 font-medium text-[#302B27]">
+                    <p className="font-medium text-[#302B27]">
                       <Link
                         href={`/admin/receipts?q=${encodeURIComponent(r.receiptNumber)}`}
                         className="font-mono text-xs underline"
                       >
                         {r.receiptNumber}
                       </Link>
-                      <span
-                        className={`chip ${
-                          r.status === 'VOID'
-                            ? 'bg-red-100 text-red-800'
-                            : 'bg-[#E2DCC7] text-[#51463F]'
-                        }`}
-                      >
-                        {r.status === 'VOID' ? 'Void' : 'Issued'}
-                      </span>
                     </p>
                     <p className="text-xs text-[#6E654E]">
                       {r.memberName && r.memberName !== 'Walk-in' ? r.memberName : '-'} ·{' '}

@@ -2,7 +2,8 @@
 
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { Icon } from '@/components/icon';
 import { ListSkeleton } from '@/components/skeletons';
@@ -37,7 +38,18 @@ const STATUS_LABEL: Record<MemberStatus, string> = {
 };
 
 export default function MembersPage() {
+  return (
+    <Suspense fallback={<ListSkeleton />}>
+      <MembersInner />
+    </Suspense>
+  );
+}
+
+function MembersInner() {
   const { admin, loading: authLoading, openLogin } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const expiringSoon = searchParams.get('filter') === 'expiring-soon';
 
   const [q, setQ] = useState('');
   const [membershipPlanId, setMembershipPlanId] = useState('');
@@ -59,10 +71,11 @@ export default function MembersPage() {
     ? JSON.stringify({
         q: debouncedQ,
         membershipPlanId,
-        registeredFrom,
-        registeredTo,
-        expiryFrom,
-        expiryTo,
+        registeredFrom: expiringSoon ? '' : registeredFrom,
+        registeredTo: expiringSoon ? '' : registeredTo,
+        expiryFrom: expiringSoon ? '' : expiryFrom,
+        expiryTo: expiringSoon ? '' : expiryTo,
+        expiringSoon,
         page,
         refreshKey,
       })
@@ -76,10 +89,11 @@ export default function MembersPage() {
             pageSize: 20,
             q: debouncedQ || undefined,
             membershipPlanId: membershipPlanId || undefined,
-            registeredFrom: registeredFrom || undefined,
-            registeredTo: registeredTo || undefined,
-            expiryFrom: expiryFrom || undefined,
-            expiryTo: expiryTo || undefined,
+            expiringSoon: expiringSoon || undefined,
+            registeredFrom: !expiringSoon ? registeredFrom || undefined : undefined,
+            registeredTo: !expiringSoon ? registeredTo || undefined : undefined,
+            expiryFrom: !expiringSoon ? expiryFrom || undefined : undefined,
+            expiryTo: !expiringSoon ? expiryTo || undefined : undefined,
           })
         : Promise.resolve(null),
     queryKey,
@@ -119,14 +133,45 @@ export default function MembersPage() {
     setPage(1);
   };
 
+  const showAllMembers = () => {
+    setQ('');
+    setMembershipPlanId('');
+    setRegisteredFrom('');
+    setRegisteredTo('');
+    setExpiryFrom('');
+    setExpiryTo('');
+    setPage(1);
+    router.replace('/members');
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Members</h1>
-        <button type="button" className="btn-primary w-full sm:w-auto" onClick={() => setCreateOpen(true)}>
-          <Icon name="plus" />
-          Add New Member
-        </button>
+        <div>
+          <h1 className="text-xl font-semibold text-[#302B27]">
+            {expiringSoon ? 'Expiring Soon Members' : 'Members'}
+          </h1>
+          {expiringSoon && (
+            <p className="text-xs text-[#6E654E]">
+              Active members expiring within 7 days (IST) · Sorted by nearest expiry first.
+            </p>
+          )}
+        </div>
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          {expiringSoon && (
+            <button type="button" className="btn flex-1 sm:flex-none" onClick={showAllMembers}>
+              View All Members
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-primary flex-1 sm:flex-none"
+            onClick={() => setCreateOpen(true)}
+          >
+            <Icon name="plus" />
+            Add New Member
+          </button>
+        </div>
       </div>
 
       <div className="card space-y-3">
@@ -166,7 +211,7 @@ export default function MembersPage() {
           </div>
         </div>
 
-        {showDateFilters && (
+        {!expiringSoon && showDateFilters && (
           <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="label" htmlFor="mem-reg-from">Registered from</label>
@@ -188,13 +233,19 @@ export default function MembersPage() {
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
-            onClick={() => setShowDateFilters((v) => !v)}
-          >
-            {showDateFilters ? 'Hide date filters' : 'Filter by registration / expiry dates'}
-          </button>
+          {expiringSoon ? (
+            <span className="chip bg-[#E2DCC7] text-[#51463F]">
+              Expiring within next 7 days
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
+              onClick={() => setShowDateFilters((v) => !v)}
+            >
+              {showDateFilters ? 'Hide date filters' : 'Filter by registration / expiry dates'}
+            </button>
+          )}
           {hasFilters && (
             <button type="button" className="btn px-2.5 py-1.5 text-xs" onClick={clearFilters}>
               Clear filters
@@ -213,11 +264,21 @@ export default function MembersPage() {
       ) : !list.data ? (
         <ListSkeleton />
       ) : list.data.data.length === 0 ? (
-        <div className="card space-y-2 py-8 text-center text-sm text-slate-500">
-          <p>{hasFilters ? 'No matching members found.' : 'No members yet.'}</p>
+        <div className="card space-y-2 py-8 text-center text-sm text-[#6E654E]">
+          <p>
+            {hasFilters
+              ? 'No matching members found.'
+              : expiringSoon
+                ? 'No memberships expiring in the next 7 days.'
+                : 'No members yet.'}
+          </p>
           {hasFilters ? (
             <button type="button" className="btn px-3 py-1.5 text-xs" onClick={clearFilters}>
               Clear filters
+            </button>
+          ) : expiringSoon ? (
+            <button type="button" className="btn px-3 py-1.5 text-xs" onClick={showAllMembers}>
+              View All Members
             </button>
           ) : (
             <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => setCreateOpen(true)}>

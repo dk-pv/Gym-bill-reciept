@@ -2,14 +2,14 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { BnbReceipt } from '@/components/bnb-receipt';
-import { useConfirm } from '@/components/confirm-provider';
 import { Icon } from '@/components/icon';
 import { ReceiptActions } from '@/components/receipt-actions';
 import { ListSkeleton } from '@/components/skeletons';
-import { api } from '@/lib/api/client';
+import { useToast } from '@/components/toast-provider';
+import { api, errorMessage } from '@/lib/api/client';
 import type { PaymentMethod, ReceiptSummary } from '@/lib/api/types';
 import { inr, ptMoney, receiptDate, receiptTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
@@ -98,6 +98,11 @@ function SavedReceiptsInner({
   const handleChanged = () => {
     setRefreshKey((n) => n + 1);
     onReceiptsChanged?.();
+  };
+
+  const handleDeleted = () => {
+    setExpandedId(null);
+    handleChanged();
   };
 
   return (
@@ -247,7 +252,6 @@ function SavedReceiptsInner({
                     <th className="px-4 py-3 whitespace-nowrap">Payment Method</th>
                     <th className="px-4 py-3 whitespace-nowrap">Created By</th>
                     <th className="px-4 py-3 whitespace-nowrap">Date &amp; Time (IST)</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Status</th>
                     <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
@@ -260,7 +264,7 @@ function SavedReceiptsInner({
                         r={r}
                         isOpen={isOpen}
                         onToggle={() => setExpandedId(isOpen ? null : r.id)}
-                        onChanged={handleChanged}
+                        onDeleted={handleDeleted}
                       />
                     );
                   })}
@@ -279,20 +283,9 @@ function SavedReceiptsInner({
                 >
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 hover:bg-[#F7F5EE] [&::-webkit-details-marker]:hidden">
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-semibold text-[#302B27]">
-                          {r.receiptNumber}
-                        </span>
-                        <span
-                          className={`chip ${
-                            r.status === 'VOID'
-                              ? 'bg-red-100 text-red-800'
-                              : 'bg-[#E2DCC7] text-[#51463F]'
-                          }`}
-                        >
-                          {r.status === 'VOID' ? 'Void' : 'Issued'}
-                        </span>
-                      </div>
+                      <p className="font-mono text-xs font-semibold text-[#302B27]">
+                        {r.receiptNumber}
+                      </p>
                       <p className="truncate text-sm font-medium text-[#302B27]">
                         {r.memberName && r.memberName !== 'Walk-in' ? r.memberName : '-'}
                         {r.memberCode ? ` · ${r.memberCode}` : ''}
@@ -317,7 +310,7 @@ function SavedReceiptsInner({
                     </div>
                   </summary>
                   {expandedId === r.id && (
-                    <SavedReceiptDetail id={r.id} onChanged={handleChanged} />
+                    <SavedReceiptDetail id={r.id} onDeleted={handleDeleted} />
                   )}
                 </details>
               </div>
@@ -357,12 +350,12 @@ function ReceiptTableRows({
   r,
   isOpen,
   onToggle,
-  onChanged,
+  onDeleted,
 }: {
   r: ReceiptSummary;
   isOpen: boolean;
   onToggle: () => void;
-  onChanged: () => void;
+  onDeleted: () => void;
 }) {
   return (
     <>
@@ -395,15 +388,6 @@ function ReceiptTableRows({
         <td className="px-4 py-3 text-xs whitespace-nowrap text-[#6E654E]">
           {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}
         </td>
-        <td className="px-4 py-3 whitespace-nowrap">
-          <span
-            className={`chip ${
-              r.status === 'VOID' ? 'bg-red-100 text-red-800' : 'bg-[#E2DCC7] text-[#51463F]'
-            }`}
-          >
-            {r.status === 'VOID' ? 'Void' : 'Issued'}
-          </span>
-        </td>
         <td className="px-4 py-3 text-right whitespace-nowrap">
           <button
             type="button"
@@ -417,8 +401,8 @@ function ReceiptTableRows({
       </tr>
       {isOpen && (
         <tr>
-          <td colSpan={9} className="p-0">
-            <SavedReceiptDetail id={r.id} onChanged={onChanged} />
+          <td colSpan={8} className="p-0">
+            <SavedReceiptDetail id={r.id} onDeleted={onDeleted} />
           </td>
         </tr>
       )}
@@ -426,38 +410,65 @@ function ReceiptTableRows({
   );
 }
 
-function SavedReceiptDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
+function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => void }) {
   const { isAdmin } = useAuth();
-  const confirm = useConfirm();
-  const [reloadKey, setReloadKey] = useState(0);
-  const detail = useApi(() => api.getReceipt(id), `admin-receipt:${id}:${reloadKey}`);
-  const [voiding, setVoiding] = useState(false);
+  const toast = useToast();
+  const detail = useApi(() => api.getReceipt(id), `admin-receipt:${id}`);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [reason, setReason] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string>();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const reasonId = useId();
+
+  useEffect(() => {
+    const el = dialogRef.current;
+    if (!el) return;
+    if (deleteOpen && !el.open) el.showModal();
+    if (!deleteOpen && el.open) el.close();
+  }, [deleteOpen]);
 
   if (detail.error) return <p className="alert m-4" role="alert">{detail.error}</p>;
   const r = detail.data;
   if (!r) return <p className="px-4 py-4 text-sm text-[#6E654E]">Loading receipt details…</p>;
 
-  async function submitVoid(e: React.FormEvent) {
-    e.preventDefault();
-    if (reason.trim().length < 3) return setError('Enter a reason (at least 3 characters).');
+  function openDeleteDialog() {
+    setReason('');
     setError(undefined);
-    await confirm({
-      title: `Void receipt ${r!.receiptNumber}?`,
-      description:
-        'This permanently marks the receipt as VOID for audit records. It cannot be undone.',
-      confirmLabel: 'Void receipt',
-      tone: 'danger',
-      successMessage: `Receipt ${r!.receiptNumber} voided.`,
-      onConfirm: async () => {
-        await api.voidReceipt(r!.id, reason.trim());
-        setVoiding(false);
-        setReason('');
-        setReloadKey((n) => n + 1);
-        onChanged();
-      },
-    });
+    setDeleteOpen(true);
+  }
+
+  function closeDeleteDialog() {
+    if (deleting) return;
+    setDeleteOpen(false);
+    setError(undefined);
+  }
+
+  async function submitDelete(e: React.FormEvent) {
+    e.preventDefault();
+    if (deleting) return;
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      setError('Reason for deletion is required.');
+      return;
+    }
+    setDeleting(true);
+    setError(undefined);
+    try {
+      await api.deleteReceipt(r!.id, trimmed);
+      dialogRef.current?.close();
+      setDeleteOpen(false);
+      setReason('');
+      toast.success('Receipt permanently deleted.');
+      onDeleted();
+    } catch (err) {
+      const msg = errorMessage(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   return (
@@ -523,16 +534,16 @@ function SavedReceiptDetail({ id, onChanged }: { id: string; onChanged: () => vo
         <ReceiptActions r={r}>
           {!r.reissuedAs && (
             <Link className="btn" href={`/?reissue=${r.id}`}>
-              Correct &amp; reissue
+              Edit &amp; Reissue
             </Link>
           )}
-          {isAdmin && r.status === 'ISSUED' && (
+          {isAdmin && (
             <button
               type="button"
               className="btn text-red-700"
-              onClick={() => setVoiding((v) => !v)}
+              onClick={openDeleteDialog}
             >
-              Void receipt
+              Delete Receipt
             </button>
           )}
         </ReceiptActions>
@@ -542,48 +553,84 @@ function SavedReceiptDetail({ id, onChanged }: { id: string; onChanged: () => vo
             Replaced by <strong>{r.reissuedAs.receiptNumber}</strong>.
           </p>
         )}
-        {r.voidReason && (
-          <p className="text-sm text-red-800">Void reason: {r.voidReason}</p>
-        )}
 
-        {isAdmin && voiding && r.status === 'ISSUED' && (
-          <form
-            className="space-y-2 rounded-lg border border-red-200 bg-white p-3"
-            onSubmit={submitVoid}
+        {isAdmin && (
+          <dialog
+            ref={dialogRef}
+            className="modal max-w-md"
+            aria-labelledby={titleId}
+            onCancel={(e) => {
+              e.preventDefault();
+              closeDeleteDialog();
+            }}
+            onClose={() => {
+              if (deleteOpen && !deleting) closeDeleteDialog();
+            }}
           >
-            <label className="label" htmlFor={`void-reason-${r.id}`}>
-              Reason for voiding *
-            </label>
-            <input
-              id={`void-reason-${r.id}`}
-              className="input"
-              required
-              minLength={3}
-              maxLength={300}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
-            {error && (
-              <p className="alert" role="alert">
-                {error}
-              </p>
-            )}
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                className="btn w-full sm:w-auto"
-                onClick={() => setVoiding(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn w-full border-red-700 bg-red-700 text-white hover:bg-red-800 sm:w-auto"
-              >
-                Continue
-              </button>
-            </div>
-          </form>
+            <form className="space-y-4" onSubmit={submitDelete} noValidate>
+              <div className="space-y-1">
+                <h2 id={titleId} className="text-lg font-semibold text-[#302B27]">
+                  Delete Receipt Permanently?
+                </h2>
+                <p className="text-sm text-[#6E654E]">
+                  This permanently removes the receipt and its line items. The receipt number will not be reused.
+                </p>
+              </div>
+
+              <dl className="grid gap-2 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/60 p-3 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs text-[#6E654E]">Receipt Number</dt>
+                  <dd className="font-mono font-semibold text-[#302B27]">{r.receiptNumber}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[#6E654E]">Receipt Amount</dt>
+                  <dd className="font-semibold tabular-nums text-[#302B27]">{inr(r.total)}</dd>
+                </div>
+              </dl>
+
+              <div>
+                <label className="label" htmlFor={reasonId}>
+                  Reason for deletion *
+                </label>
+                <textarea
+                  id={reasonId}
+                  className="input min-h-20 resize-y"
+                  required
+                  maxLength={300}
+                  disabled={deleting}
+                  value={reason}
+                  onChange={(e) => {
+                    setReason(e.target.value);
+                    if (error) setError(undefined);
+                  }}
+                />
+              </div>
+
+              {error && (
+                <p className="alert" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  className="btn w-full sm:w-auto"
+                  disabled={deleting}
+                  onClick={closeDeleteDialog}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary w-full border-red-700 bg-red-700 text-white hover:bg-red-800 sm:w-auto"
+                  disabled={deleting}
+                >
+                  {deleting ? 'Deleting…' : 'Permanently Delete'}
+                </button>
+              </div>
+            </form>
+          </dialog>
         )}
       </div>
 

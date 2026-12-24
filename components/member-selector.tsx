@@ -11,7 +11,7 @@ import { Icon } from './icon';
 
 /**
  * Client section for Receipt Maker:
- * Select Existing Member or + New Member. Leaving it blank allows product-only receipts.
+ * Select Existing Member or + New Member. Member selection is mandatory before saving a receipt.
  */
 export function MemberDetailsFields({
   memberCode,

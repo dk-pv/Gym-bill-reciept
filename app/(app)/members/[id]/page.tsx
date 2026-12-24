@@ -169,7 +169,7 @@ function MemberDetailInner() {
           </p>
         </div>
         <div className="card space-y-1">
-          <p className="text-xs text-slate-500">Receipts issued</p>
+          <p className="text-xs text-slate-500">Saved receipts</p>
           <p className="text-base font-semibold text-slate-900">{m.receipts.length}</p>
         </div>
       </div>
@@ -279,18 +279,13 @@ function MemberDetailInner() {
       {tab === 'receipts' && (
         <section className="card p-0">
           {m.receipts.length === 0 ? (
-            <p className="px-4 py-8 text-center text-sm text-slate-500">No receipts issued yet.</p>
+            <p className="px-4 py-8 text-center text-sm text-slate-500">No receipts yet.</p>
           ) : (
             <ul className="divide-y divide-slate-100">
               {m.receipts.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
                   <div>
-                    <p className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
-                      <span>{r.receiptNumber}</span>
-                      <span className={`chip ${r.status === 'VOID' ? 'bg-red-100 text-red-800' : 'bg-[#E2DCC7] text-[#51463F]'}`}>
-                        {r.status === 'VOID' ? 'Void' : 'Issued'}
-                      </span>
-                    </p>
+                    <p className="font-medium text-slate-900">{r.receiptNumber}</p>
                     <p className="text-xs text-[#6E654E]">
                       {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)} · {r.paymentMethod}
                       {r.createdByUsername ? ` · ${r.createdByUsername}` : ''}
@@ -300,8 +295,8 @@ function MemberDetailInner() {
                   <div className="flex items-center gap-2">
                     <span className="font-semibold tabular-nums">{inr(r.total)}</span>
                     {!r.reissuedAs && (
-                      <Link className="btn min-h-8 px-2.5 py-1 text-xs" href={`/?reissue=${r.id}`}>
-                        Reissue
+                      <Link className="btn min-h-8 whitespace-nowrap px-2.5 py-1 text-xs" href={`/?reissue=${r.id}`}>
+                        Edit &amp; Reissue
                       </Link>
                     )}
                   </div>

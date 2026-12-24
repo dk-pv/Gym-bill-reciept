@@ -65,22 +65,22 @@ export default function DashboardPage() {
           </button>
         </div>
       ) : (
-        <section aria-label="Summary statistics" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section aria-label="Summary statistics" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="card space-y-1.5 border-l-4 border-l-[#B6A369]">
-            <p className="text-[11px] font-medium tracking-wide text-[#6E654E] uppercase sm:text-xs">
+            <p className="text-xs font-medium tracking-wide text-[#6E654E] uppercase">
               Total Receipts
             </p>
-            <p className="text-2xl font-semibold tabular-nums text-[#302B27] sm:text-3xl">
+            <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
               {d ? d.totalReceipts : '…'}
             </p>
-            <p className="text-xs text-[#6E654E]">Issued receipts saved</p>
+            <p className="text-xs text-[#6E654E]">Saved receipts</p>
           </div>
 
           <div className="card space-y-1.5">
-            <p className="text-[11px] font-medium tracking-wide text-[#6E654E] uppercase sm:text-xs">
+            <p className="text-xs font-medium tracking-wide text-[#6E654E] uppercase">
               Active Staff
             </p>
-            <p className="text-2xl font-semibold tabular-nums text-[#302B27] sm:text-3xl">
+            <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
               {d ? d.activeStaff : '…'}
             </p>
             <p className="text-xs text-[#6E654E]">
@@ -91,24 +91,40 @@ export default function DashboardPage() {
           </div>
 
           <div className="card space-y-1.5">
-            <p className="text-[11px] font-medium tracking-wide text-[#6E654E] uppercase sm:text-xs">
-              This Month&apos;s Receipts
+            <p className="text-xs font-medium tracking-wide text-[#6E654E] uppercase">
+              Active Members
             </p>
-            <p className="text-2xl font-semibold tabular-nums text-[#302B27] sm:text-3xl">
-              {d ? d.thisMonthReceipts : '…'}
+            <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
+              {d ? d.activeMembers : '…'}
             </p>
-            <p className="text-xs text-[#6E654E]">Current calendar month</p>
+            <p className="text-xs text-[#6E654E]">Currently active memberships</p>
           </div>
 
-          <div className="card space-y-1.5">
-            <p className="text-[11px] font-medium tracking-wide text-[#6E654E] uppercase sm:text-xs">
-              Last Month&apos;s Receipts
+          <Link
+            href="/members?filter=expiring-soon"
+            className="card group block space-y-1.5 transition-colors hover:border-[#B6A369] hover:bg-[#E2DCC7]/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B6A369]"
+            aria-label={
+              d
+                ? `Expiring Soon: ${d.expiringSoon} member(s). View expiring members.`
+                : 'Expiring Soon. View expiring members.'
+            }
+          >
+            <p className="flex items-center justify-between gap-2 text-xs font-medium tracking-wide text-[#6E654E] uppercase">
+              <span>Expiring Soon</span>
+              <span
+                className="text-[#887E63] transition-transform group-hover:translate-x-0.5 group-hover:text-[#51463F]"
+                aria-hidden="true"
+              >
+                &rarr;
+              </span>
             </p>
-            <p className="text-2xl font-semibold tabular-nums text-[#302B27] sm:text-3xl">
-              {d ? d.lastMonthReceipts : '…'}
+            <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
+              {d ? d.expiringSoon : '…'}
             </p>
-            <p className="text-xs text-[#6E654E]">Previous calendar month</p>
-          </div>
+            <p className="text-xs text-[#51463F] underline decoration-[#C9BD96] underline-offset-2 group-hover:decoration-[#51463F]">
+              Next 7 days · View list
+            </p>
+          </Link>
         </section>
       )}
 

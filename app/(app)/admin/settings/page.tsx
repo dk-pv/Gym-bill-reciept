@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { BusinessDetailsForm, CatalogueManager, ReceiptDesignForm } from '@/components/admin-forms';
+import { AdminManagement } from '@/components/admin-management';
 import {
   MemberIdConfigForm,
   MembershipPlansManager,
@@ -21,15 +22,17 @@ type SettingsTab =
   | 'paper'
   | 'plans'
   | 'member-id'
-  | 'catalogue';
+  | 'catalogue'
+  | 'admins';
 
-const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+const SETTINGS_TABS: { id: SettingsTab; label: string; adminOnly?: boolean }[] = [
   { id: 'business', label: 'Business Information' },
   { id: 'design', label: 'Receipt Design' },
   { id: 'paper', label: 'Paper Settings' },
   { id: 'plans', label: 'Membership Plans' },
   { id: 'member-id', label: 'Member ID Configuration' },
   { id: 'catalogue', label: 'Catalogue Management' },
+  { id: 'admins', label: 'Admin Management', adminOnly: true },
 ];
 
 function sampleReceipt(s: GymSettings): Receipt {
@@ -111,7 +114,7 @@ function sampleReceipt(s: GymSettings): Receipt {
 }
 
 export default function AdminSettingsPage() {
-  const { admin, loading: authLoading, openLogin } = useAuth();
+  const { admin, isAdmin, loading: authLoading, openLogin } = useAuth();
   const settings = useApi(
     () => (admin ? api.getSettings() : Promise.resolve(null)),
     admin ? 'admin-settings' : '',
@@ -146,14 +149,22 @@ export default function AdminSettingsPage() {
   if (!settings.data) return <DetailSkeleton />;
 
   const s = settings.data;
+  const visibleTabs = SETTINGS_TABS.filter((t) => !t.adminOnly || isAdmin);
+  const showPreview = tab !== 'admins';
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
+    <div
+      className={
+        showPreview
+          ? 'grid items-start gap-6 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]'
+          : 'space-y-5'
+      }
+    >
       <div className="min-w-0 space-y-5">
         <div className="space-y-3">
           <h1 className="text-xl font-semibold text-[#302B27]">Settings</h1>
           <nav aria-label="Settings sections" className="flex flex-wrap gap-1.5">
-            {SETTINGS_TABS.map((t) => {
+            {visibleTabs.map((t) => {
               const active = tab === t.id;
               return (
                 <button
@@ -219,16 +230,24 @@ export default function AdminSettingsPage() {
             <CatalogueManager gstEnabled={s.gstEnabled} />
           </section>
         )}
+
+        {tab === 'admins' && isAdmin && (
+          <section id="admin-management" className="card space-y-4">
+            <AdminManagement />
+          </section>
+        )}
       </div>
 
-      <aside className="preview-stage rounded-2xl border border-[#DDD6C5] bg-stage px-3 py-4 sm:px-6 sm:py-6 lg:sticky lg:top-28">
-        <p className="mb-3 text-center text-xs text-[#51463F]">
-          Sample {s.paperWidthMm ?? 100} mm preview
-        </p>
-        <div className="receipt-sheet mx-auto w-fit" data-width={s.paperWidthMm ?? 100}>
-          <BnbReceipt r={{ ...sampleReceipt(s), paperWidthMm: s.paperWidthMm ?? 100 }} />
-        </div>
-      </aside>
+      {showPreview && (
+        <aside className="preview-stage rounded-2xl border border-[#DDD6C5] bg-stage px-3 py-4 sm:px-6 sm:py-6 lg:sticky lg:top-28">
+          <p className="mb-3 text-center text-xs text-[#51463F]">
+            Sample {s.paperWidthMm ?? 100} mm preview
+          </p>
+          <div className="receipt-sheet mx-auto w-fit" data-width={s.paperWidthMm ?? 100}>
+            <BnbReceipt r={{ ...sampleReceipt(s), paperWidthMm: s.paperWidthMm ?? 100 }} />
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

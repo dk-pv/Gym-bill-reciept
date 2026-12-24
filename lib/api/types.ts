@@ -70,6 +70,40 @@ export interface UpdateStaffInput {
   mobile?: string | null;
 }
 
+export interface AdminAccount {
+  id: string;
+  username: string;
+  fullName: string;
+  email: string | null;
+  mobile: string | null;
+  role: 'ADMIN';
+  active: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminsListResponse {
+  data: AdminAccount[];
+  total: number;
+  activeCount: number;
+}
+
+export interface CreateAdminInput {
+  fullName: string;
+  email: string;
+  mobile: string;
+  password: string;
+  confirmPassword: string;
+}
+
+export interface UpdateAdminInput {
+  fullName?: string;
+  email?: string;
+  mobile?: string;
+  active?: boolean;
+}
+
 export interface StaffPage {
   data: StaffMember[];
   total: number;
@@ -486,6 +520,6 @@ export interface AdminReceiptsPage {
 export interface AdminDashboard {
   totalReceipts: number;
   activeStaff: number;
-  thisMonthReceipts: number;
-  lastMonthReceipts: number;
+  activeMembers: number;
+  expiringSoon: number;
 }

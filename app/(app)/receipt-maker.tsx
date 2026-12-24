@@ -678,9 +678,15 @@ function Editor({
     if (busy || saved) return;
     setError(undefined);
 
+    if (!form.memberId) {
+      flushSync(() => setView('edit'));
+      setError('Please select a member before creating a receipt.');
+      return;
+    }
     if (!form.lines.length) {
       setProductsOpen(true);
-      setError('Add a membership plan, service, or product.');
+      flushSync(() => setView('edit'));
+      setError('Please add at least one plan or product to the receipt.');
       return;
     }
     if (firstVariableError) {
@@ -726,6 +732,11 @@ function Editor({
     setBusy(true);
     try {
       const q = await api.quote(quoteInput);
+      if (Number(q.total) <= 0) {
+        setProductsOpen(true);
+        flushSync(() => setView('edit'));
+        throw new Error('Please add at least one plan or product to the receipt.');
+      }
       if (Number(q.amountReceived) < Number(q.total)) {
         setPaymentOpen(true);
         flushSync(() => setView('edit'));
@@ -847,7 +858,7 @@ function Editor({
   const short = !!q && Number(q.amountReceived) < Number(q.total);
   const methodLabel = PAYMENT_METHODS.find((m) => m.value === form.paymentMethod)?.label ?? '';
   const current = fresh ? shown : null;
-  const canSubmitSave = !busy && !saved && form.lines.length > 0;
+  const canSubmitSave = !busy && !saved;
   const saveLabel = busy && !confirm ? 'Saving…' : 'Save Receipt';
 
   useEffect(() => {
@@ -935,7 +946,7 @@ function Editor({
             ))}
           <p className="text-xs">
             <Link className="font-medium text-[#51463F] underline" href={`/?reissue=${saved.id}`}>
-              Correct &amp; reissue
+              Edit &amp; Reissue
             </Link>
           </p>
         </div>
@@ -1764,7 +1775,7 @@ function Editor({
             </dl>
             <p className="notice">
               {original
-                ? `This voids ${original.receiptNumber} and saves a new receipt.`
+                ? `This replaces ${original.receiptNumber} and saves a new receipt.`
                 : 'This assigns an official receipt number and saves the receipt.'}
             </p>
             {short && <p className="alert">Amount is less than total.</p>}
@@ -1893,9 +1904,8 @@ function RecentRow({ r }: { r: ReceiptSummary }) {
       <details className="group/row" onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-2.5 hover:bg-[#F7F5EE] focus-visible:outline-2 focus-visible:outline-[#B6A369] [&::-webkit-details-marker]:hidden">
           <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium text-[#302B27]">
+            <span className="block text-sm font-medium text-[#302B27]">
               {r.receiptNumber}
-              {r.status === 'VOID' && <span className="chip bg-red-100 text-red-800">Void</span>}
             </span>
             <span className="block truncate text-xs text-[#6E654E]">
               {r.memberName && r.memberName !== 'Walk-in' ? r.memberName : '-'} · {receiptDate(r.issuedAt)}, {receiptTime(r.issuedAt)}
@@ -1911,22 +1921,26 @@ function RecentRow({ r }: { r: ReceiptSummary }) {
 }
 
 function RecentDetail({ id }: { id: string }) {
+  const { user, isAdmin } = useAuth();
   const receipt = useApi(() => api.getReceipt(id), `recent-receipt:${id}`);
   if (receipt.error) return <p className="alert mx-3 mb-3" role="alert">{receipt.error}</p>;
   const r = receipt.data;
   if (!r) return <p className="px-3 pb-3 text-sm text-[#6E654E]">Loading…</p>;
+  const canEdit = isAdmin || (!!user && r.createdByAdminId === user.id);
   return (
     <div className="space-y-2 border-t border-[#EEE9DC] bg-[#F1F0E9]/50 px-3 py-3">
       <ReceiptActions r={r} />
-      <p className="text-sm">
-        {r.reissuedAs ? (
-          `Corrected: replaced by ${r.reissuedAs.receiptNumber}.`
-        ) : (
-          <Link className="text-[#51463F] underline" href={`/?reissue=${r.id}`}>
-            Correct &amp; reissue
-          </Link>
-        )}
-      </p>
+      {r.reissuedAs ? (
+        <p className="text-sm">Corrected: replaced by {r.reissuedAs.receiptNumber}.</p>
+      ) : (
+        canEdit && (
+          <p className="text-sm">
+            <Link className="text-[#51463F] underline" href={`/?reissue=${r.id}`}>
+              Edit &amp; Reissue
+            </Link>
+          </p>
+        )
+      )}
     </div>
   );
 }

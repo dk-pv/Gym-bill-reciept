@@ -1,6 +1,8 @@
 import type {
+  AdminAccount,
   AdminDashboard,
   AdminReceiptsPage,
+  AdminsListResponse,
   AdminUser,
   AssetKind,
   AuditLogPage,
@@ -8,6 +10,7 @@ import type {
   BillingMemberInput,
   CatalogueItem,
   CatalogueItemInput,
+  CreateAdminInput,
   CreateStaffInput,
   GymSettings,
   GymSettingsInput,
@@ -25,11 +28,11 @@ import type {
   Quote,
   Receipt,
   ReceiptInput,
-  ReceiptStatus,
   ReceiptSummary,
   StaffDetail,
   StaffMember,
   StaffPage,
+  UpdateAdminInput,
   UpdateStaffInput,
   UploadedAsset,
 } from './types';
@@ -296,6 +299,22 @@ export const api = {
       json: { password, confirmPassword },
     }),
 
+  listAdmins: (params?: { q?: string }) =>
+    request<AdminsListResponse>(`/admin/admins${q(params ?? {})}`),
+  createAdmin: (input: CreateAdminInput) =>
+    request<AdminAccount>('/admin/admins', { method: 'POST', json: input }),
+  updateAdmin: (id: string, input: UpdateAdminInput) =>
+    request<AdminAccount>(`/admin/admins/${id}`, { method: 'PATCH', json: input }),
+  activateAdmin: (id: string) =>
+    request<AdminAccount>(`/admin/admins/${id}/activate`, { method: 'POST' }),
+  deactivateAdmin: (id: string) =>
+    request<AdminAccount>(`/admin/admins/${id}/deactivate`, { method: 'POST' }),
+  resetAdminPassword: (id: string, password: string, confirmPassword: string) =>
+    request<{ ok: boolean }>(`/admin/admins/${id}/reset-password`, {
+      method: 'POST',
+      json: { password, confirmPassword },
+    }),
+
   listAuditLogs: (params?: { actorId?: string; action?: string; page?: number; pageSize?: number }) =>
     request<AuditLogPage>(`/admin/audit${q(params ?? {})}`),
   logReceiptAction: (receiptId: string, action: 'RECEIPT_DOWNLOADED' | 'RECEIPT_PRINTED') =>
@@ -326,6 +345,7 @@ export const api = {
     registeredTo?: string;
     expiryFrom?: string;
     expiryTo?: string;
+    expiringSoon?: boolean;
   }) => request<MembersPage>(`/members${q(params)}`),
   searchMembers: (query: string) =>
     request<Member[]>(`/members/search${q({ q: query })}`),
@@ -381,12 +401,16 @@ export const api = {
     q?: string;
     from?: string;
     to?: string;
-    status?: ReceiptStatus;
     paymentMethod?: PaymentMethod;
     membershipPlanId?: string;
   }) => request<AdminReceiptsPage>(`/admin/receipts${q(params)}`),
   voidReceipt: (id: string, reason: string) =>
     request<Receipt>(`/receipts/${id}/void`, { method: 'POST', json: { reason } }),
+  deleteReceipt: (id: string, reason: string) =>
+    request<{ deleted: true; id: string; receiptNumber: string }>(`/receipts/${id}`, {
+      method: 'DELETE',
+      json: { reason },
+    }),
   getReceipt: (id: string) => request<Receipt>(`/receipts/${id}`),
   /** The thermal receipt PDF for an existing saved receipt. */
   receiptPdf: (id: string) => request<Blob>(`/receipts/${id}/pdf${q({ format: 'thermal' })}`),
