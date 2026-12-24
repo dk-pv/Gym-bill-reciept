@@ -259,7 +259,10 @@ function MemberDetailInner() {
                   <div className="text-right text-xs">
                     {h.priceCharged !== null && <p className="font-semibold text-slate-900">{inr(h.priceCharged)}</p>}
                     {h.receipt ? (
-                      <Link className="underline text-slate-600" href={`/admin/receipts`}>
+                      <Link
+                        className="underline text-[#51463F]"
+                        href={`/dashboard?q=${encodeURIComponent(h.receipt.receiptNumber)}`}
+                      >
                         {h.receipt.receiptNumber}
                       </Link>
                     ) : (

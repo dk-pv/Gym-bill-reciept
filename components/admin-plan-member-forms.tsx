@@ -11,9 +11,10 @@ import type {
   PaperWidthMm,
 } from '@/lib/api/types';
 import { inr, ptMoney } from '@/lib/format';
+import { validateDecimalInput, validateIntegerInput } from '@/lib/numeric';
 import { useApi } from '@/lib/use-api';
-import { useConfirm } from './confirm-provider';
 import { Icon } from './icon';
+import { NumericInput } from './numeric-input';
 import { useToast } from './toast-provider';
 
 const DURATION_UNITS: { value: DurationUnit; label: string }[] = [
@@ -151,39 +152,71 @@ function MemberIdConfigFormInner({
   onSaved: (next: GymSettings) => void;
 }) {
   const toast = useToast();
-  const [cfg, setCfg] = useState<MemberIdConfigInput>({
-    memberIdPrefix: settings.memberIdPrefix || 'BNB',
-    memberIdSeparator: (['', '-', '/', '_'].includes(settings.memberIdSeparator)
+  const [prefix, setPrefix] = useState(settings.memberIdPrefix || 'BNB');
+  const [separator, setSeparator] = useState<MemberIdConfigInput['memberIdSeparator']>(
+    (['', '-', '/', '_'].includes(settings.memberIdSeparator)
       ? settings.memberIdSeparator
       : '-') as MemberIdConfigInput['memberIdSeparator'],
-    memberIdDigits: settings.memberIdDigits || 4,
-    memberIdStartNumber: settings.memberIdStartNumber || 1,
-    memberIdYearMode: settings.memberIdYearMode || 'NONE',
-  });
+  );
+  const [digitsText, setDigitsText] = useState(String(settings.memberIdDigits || 4));
+  const [startNumberText, setStartNumberText] = useState(String(settings.memberIdStartNumber || 1));
+  const [yearMode, setYearMode] = useState<MemberIdYearMode>(settings.memberIdYearMode || 'NONE');
+  const [touched, setTouched] = useState({ digits: false, start: false });
   const [busy, setBusy] = useState(false);
 
-  const previewKey = JSON.stringify(cfg);
+  const digitsCheck = validateIntegerInput(digitsText, {
+    label: 'Number of digits',
+    min: 3,
+    max: 8,
+  });
+  const startCheck = validateIntegerInput(startNumberText, {
+    label: 'Starting number',
+    min: 1,
+    max: 999999,
+  });
+  const cfgValid = digitsCheck.value !== undefined && startCheck.value !== undefined;
+  const previewCfg: MemberIdConfigInput = {
+    memberIdPrefix: prefix.trim().toUpperCase() || 'BNB',
+    memberIdSeparator: separator,
+    memberIdDigits: digitsCheck.value ?? (settings.memberIdDigits || 4),
+    memberIdStartNumber: startCheck.value ?? (settings.memberIdStartNumber || 1),
+    memberIdYearMode: yearMode,
+  };
+
+  const previewKey = cfgValid ? JSON.stringify(previewCfg) : '';
   const preview = useApi(
     () =>
-      api.previewMemberId({
-        prefix: cfg.memberIdPrefix.trim().toUpperCase() || 'BNB',
-        separator: cfg.memberIdSeparator,
-        digits: cfg.memberIdDigits,
-        startNumber: cfg.memberIdStartNumber,
-        yearMode: cfg.memberIdYearMode,
-      }),
-    `member-id-preview:${previewKey}`,
+      cfgValid
+        ? api.previewMemberId({
+            prefix: previewCfg.memberIdPrefix,
+            separator: previewCfg.memberIdSeparator,
+            digits: previewCfg.memberIdDigits,
+            startNumber: previewCfg.memberIdStartNumber,
+            yearMode: previewCfg.memberIdYearMode,
+          })
+        : Promise.resolve(null),
+    previewKey ? `member-id-preview:${previewKey}` : '',
   );
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const prefix = cfg.memberIdPrefix.trim().toUpperCase();
-    if (!/^[A-Z0-9]{1,12}$/.test(prefix)) {
+    setTouched({ digits: true, start: true });
+    const nextPrefix = prefix.trim().toUpperCase();
+    if (!/^[A-Z0-9]{1,12}$/.test(nextPrefix)) {
       return toast.warning('Prefix must be 1–12 letters or numbers.');
     }
+    if (digitsCheck.error) return toast.warning(digitsCheck.error);
+    if (startCheck.error) return toast.warning(startCheck.error);
+
     setBusy(true);
     try {
-      const updated = await api.updateMemberIdConfig({ ...cfg, memberIdPrefix: prefix });
+      const updated = await api.updateMemberIdConfig({
+        memberIdPrefix: nextPrefix,
+        memberIdSeparator: separator,
+        memberIdDigits: digitsCheck.value!,
+        memberIdStartNumber: startCheck.value!,
+        memberIdYearMode: yearMode,
+      });
       onSaved(updated);
       toast.success('Member ID configuration saved.');
     } catch (err) {
@@ -194,18 +227,18 @@ function MemberIdConfigFormInner({
   }
 
   return (
-    <form className="space-y-4" onSubmit={save}>
-      <p className="text-sm text-slate-600">
+    <form className="space-y-4" onSubmit={save} noValidate>
+      <p className="text-sm text-[#6E654E]">
         Applies to new members only. Existing members keep their issued Member IDs.
       </p>
 
-      <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-        <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">Format preview</p>
-        <p className="mt-1 font-mono text-lg font-semibold text-slate-900">
-          {preview.data?.sample ?? formatPreviewSample(cfg)}
+      <div className="rounded-xl border border-[#DDD6C5] bg-[#F1F0E9]/70 px-4 py-3">
+        <p className="text-xs font-medium tracking-wide text-[#6E654E] uppercase">Format preview</p>
+        <p className="mt-1 font-mono text-lg font-semibold text-[#302B27]">
+          {preview.data?.sample ?? formatPreviewSample(previewCfg)}
         </p>
         {preview.data && (
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-[#6E654E]">
             Next sequence #{preview.data.nextSequence} ({preview.data.scopeKey})
           </p>
         )}
@@ -220,10 +253,8 @@ function MemberIdConfigFormInner({
             required
             maxLength={12}
             pattern="[A-Za-z0-9]{1,12}"
-            value={cfg.memberIdPrefix}
-            onChange={(e) =>
-              setCfg((c) => ({ ...c, memberIdPrefix: e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase() }))
-            }
+            value={prefix}
+            onChange={(e) => setPrefix(e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase())}
           />
         </div>
         <div>
@@ -231,9 +262,9 @@ function MemberIdConfigFormInner({
           <select
             id="mid-sep"
             className="input"
-            value={cfg.memberIdSeparator}
+            value={separator}
             onChange={(e) =>
-              setCfg((c) => ({ ...c, memberIdSeparator: e.target.value as MemberIdConfigInput['memberIdSeparator'] }))
+              setSeparator(e.target.value as MemberIdConfigInput['memberIdSeparator'])
             }
           >
             {SEPARATORS.map((s) => (
@@ -243,41 +274,49 @@ function MemberIdConfigFormInner({
         </div>
         <div>
           <label className="label" htmlFor="mid-digits">Number of digits *</label>
-          <input
+          <NumericInput
             id="mid-digits"
-            type="number"
-            className="input"
+            mode="integer"
             min={3}
             max={8}
             required
-            value={cfg.memberIdDigits}
-            onChange={(e) =>
-              setCfg((c) => ({ ...c, memberIdDigits: Math.min(8, Math.max(3, Number(e.target.value) || 4)) }))
-            }
+            value={digitsText}
+            error={touched.digits ? digitsCheck.error : undefined}
+            onValueChange={setDigitsText}
+            onBlur={() => setTouched((t) => ({ ...t, digits: true }))}
           />
+          {touched.digits && digitsCheck.error && (
+            <p id="mid-digits-error" className="mt-1 text-xs text-red-700" role="alert">
+              {digitsCheck.error}
+            </p>
+          )}
         </div>
         <div>
           <label className="label" htmlFor="mid-start">Starting number *</label>
-          <input
+          <NumericInput
             id="mid-start"
-            type="number"
-            className="input"
+            mode="integer"
             min={1}
             max={999999}
             required
-            value={cfg.memberIdStartNumber}
-            onChange={(e) =>
-              setCfg((c) => ({ ...c, memberIdStartNumber: Math.max(1, Number(e.target.value) || 1) }))
-            }
+            value={startNumberText}
+            error={touched.start ? startCheck.error : undefined}
+            onValueChange={setStartNumberText}
+            onBlur={() => setTouched((t) => ({ ...t, start: true }))}
           />
+          {touched.start && startCheck.error && (
+            <p id="mid-start-error" className="mt-1 text-xs text-red-700" role="alert">
+              {startCheck.error}
+            </p>
+          )}
         </div>
         <div className="sm:col-span-2">
           <label className="label" htmlFor="mid-year">Year component</label>
           <select
             id="mid-year"
             className="input"
-            value={cfg.memberIdYearMode}
-            onChange={(e) => setCfg((c) => ({ ...c, memberIdYearMode: e.target.value as MemberIdYearMode }))}
+            value={yearMode}
+            onChange={(e) => setYearMode(e.target.value as MemberIdYearMode)}
           >
             {YEAR_MODES.map((ym) => (
               <option key={ym.value} value={ym.value}>
@@ -300,71 +339,57 @@ function MemberIdConfigFormInner({
 
 export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }) {
   const toast = useToast();
-  const confirm = useConfirm();
   const [reloadKey, setReloadKey] = useState(0);
-  const [showArchived, setShowArchived] = useState(false);
-  const plans = useApi(() => api.listAdminPlans(true, true), `admin-plans:${reloadKey}`);
+  const plans = useApi(() => api.listAdminPlans(true, false), `admin-plans:${reloadKey}`);
 
   const [editing, setEditing] = useState<MembershipPlan | null>(null);
-  const [planCode, setPlanCode] = useState('');
   const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
   const [durationValue, setDurationValue] = useState('1');
   const [durationUnit, setDurationUnit] = useState<DurationUnit>('MONTHS');
   const [price, setPrice] = useState('');
-  const [displayOrder, setDisplayOrder] = useState('0');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
   function resetForm() {
     setEditing(null);
-    setPlanCode('');
     setName('');
-    setDescription('');
     setDurationValue('1');
     setDurationUnit('MONTHS');
     setPrice('');
-    setDisplayOrder('0');
     setError(undefined);
   }
 
   function startEdit(p: MembershipPlan) {
     setEditing(p);
-    setPlanCode(p.planCode);
     setName(p.name);
-    setDescription(p.description ?? '');
     setDurationValue(String(p.durationValue));
     setDurationUnit(p.durationUnit);
     setPrice(p.price);
-    setDisplayOrder(String(p.displayOrder));
     setError(undefined);
   }
 
   async function savePlan(e: React.FormEvent) {
     e.preventDefault();
-    const code = planCode.trim().toUpperCase();
     const trimmedName = name.trim();
-    if (!/^[A-Z0-9][A-Z0-9_-]{1,29}$/.test(code)) {
-      return setError('Plan code must be 2–30 uppercase letters, numbers, - or _.');
-    }
     if (!trimmedName) return setError('Plan name is required.');
-    const resolvedPrice = price.trim();
-    if (!resolvedPrice || Number(resolvedPrice) <= 0) {
-      return setError('Price must be above ₹0.');
-    }
+    const priceCheck = validateDecimalInput(price, { label: 'Price' });
+    if (priceCheck.error) return setError(priceCheck.error);
+    const durCheck = validateIntegerInput(durationValue, {
+      label: 'Duration',
+      min: 1,
+      max: 3650,
+    });
+    if (durCheck.error) return setError(durCheck.error);
 
     setBusy(true);
     setError(undefined);
     try {
       const payload = {
-        planCode: code,
         name: trimmedName,
-        description: description.trim() || undefined,
-        durationValue: Math.max(1, Number(durationValue) || 1),
+        durationValue: durCheck.value!,
         durationUnit,
         pricingType: editing ? editing.pricingType : ('FIXED' as const),
-        price: resolvedPrice,
-        displayOrder: Math.max(0, Number(displayOrder) || 0),
+        price: priceCheck.value!,
       };
       if (editing) {
         await api.updatePlan(editing.id, payload);
@@ -385,55 +410,10 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
     }
   }
 
-  async function toggleActive(p: MembershipPlan) {
-    setBusy(true);
-    try {
-      await api.updatePlan(p.id, { active: !p.active });
-      toast.info(p.active ? `${p.name} deactivated.` : `${p.name} activated.`);
-      setReloadKey((n) => n + 1);
-      onChanged?.();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function archivePlan(p: MembershipPlan) {
-    await confirm({
-      title: `Archive "${p.name}"?`,
-      description: 'Archived plans cannot be assigned to new members or receipts. Existing members and historical receipts keep their data.',
-      confirmLabel: 'Archive plan',
-      tone: 'danger',
-      successMessage: `${p.name} archived.`,
-      onConfirm: async () => {
-        await api.archivePlan(p.id);
-        setReloadKey((n) => n + 1);
-        onChanged?.();
-      },
-    });
-  }
-
-  async function restorePlan(p: MembershipPlan) {
-    setBusy(true);
-    try {
-      await api.restorePlan(p.id);
-      toast.success(`${p.name} restored.`);
-      setReloadKey((n) => n + 1);
-      onChanged?.();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const allPlans = plans.data ?? [];
   const ptPlan =
     allPlans.find((p) => p.planCode === 'PT' || p.pricingType === 'VARIABLE') ?? null;
-  const visiblePlans = allPlans.filter(
-    (p) => p.id !== ptPlan?.id && (showArchived ? true : !p.archivedAt),
-  );
+  const visiblePlans = allPlans.filter((p) => p.id !== ptPlan?.id && !p.archivedAt);
 
   return (
     <div className="space-y-5">
@@ -456,152 +436,132 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
           </p>
         </div>
 
-      <form className="grid gap-3 rounded-xl border border-[#DDD6C5] bg-[#F1F0E9]/60 p-3.5 sm:grid-cols-12" onSubmit={savePlan}>
-        <div className="sm:col-span-4">
-          <label className="label" htmlFor="plan-name">{editing ? 'Edit plan name *' : 'Plan name *'}</label>
-          <input id="plan-name" className="input" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
-        </div>
-        <div className="sm:col-span-3">
-          <label className="label" htmlFor="plan-code">Plan code *</label>
-          <input
-            id="plan-code"
-            className="input uppercase"
-            required
-            maxLength={30}
-            value={planCode}
-            onChange={(e) => setPlanCode(e.target.value.toUpperCase())}
-          />
-        </div>
-        <div className="sm:col-span-2">
-          <label className="label" htmlFor="plan-dur">Duration *</label>
-          <input
-            id="plan-dur"
-            type="number"
-            className="input"
-            min={1}
-            max={3650}
-            required
-            value={durationValue}
-            onChange={(e) => setDurationValue(e.target.value)}
-          />
-        </div>
-        <div className="sm:col-span-3">
-          <label className="label" htmlFor="plan-unit">Unit *</label>
-          <select id="plan-unit" className="input" value={durationUnit} onChange={(e) => setDurationUnit(e.target.value as DurationUnit)}>
-            {DURATION_UNITS.map((u) => (
-              <option key={u.value} value={u.value}>{u.label}</option>
-            ))}
-          </select>
-        </div>
+        <form className="grid gap-3 rounded-xl border border-[#DDD6C5] bg-[#F1F0E9]/60 p-3.5 sm:grid-cols-12" onSubmit={savePlan} noValidate>
+          <div className="sm:col-span-5">
+            <label className="label" htmlFor="plan-name">{editing ? 'Edit Plan Name *' : 'Plan Name *'}</label>
+            <input id="plan-name" className="input" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="sm:col-span-3">
+            <label className="label" htmlFor="plan-price">Price (₹) *</label>
+            <NumericInput
+              id="plan-price"
+              mode="decimal"
+              required
+              value={price}
+              onValueChange={(v) => {
+                setPrice(v);
+                setError(undefined);
+              }}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="label" htmlFor="plan-dur">Duration *</label>
+            <NumericInput
+              id="plan-dur"
+              mode="integer"
+              min={1}
+              max={3650}
+              required
+              value={durationValue}
+              onValueChange={(v) => {
+                setDurationValue(v);
+                setError(undefined);
+              }}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="label" htmlFor="plan-unit">Unit *</label>
+            <select id="plan-unit" className="input" value={durationUnit} onChange={(e) => setDurationUnit(e.target.value as DurationUnit)}>
+              {DURATION_UNITS.map((u) => (
+                <option key={u.value} value={u.value}>{u.label}</option>
+              ))}
+            </select>
+          </div>
 
-        <div className="sm:col-span-3">
-          <label className="label" htmlFor="plan-price">Price (₹) *</label>
-          <input
-            id="plan-price"
-            className="input tabular-nums"
-            inputMode="decimal"
-            required
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-          />
-        </div>
-        <div className="sm:col-span-2">
-          <label className="label" htmlFor="plan-order">Order</label>
-          <input
-            id="plan-order"
-            type="number"
-            className="input"
-            min={0}
-            max={9999}
-            value={displayOrder}
-            onChange={(e) => setDisplayOrder(e.target.value)}
-          />
-        </div>
-        <div className="sm:col-span-7">
-          <label className="label" htmlFor="plan-desc">Description</label>
-          <input id="plan-desc" className="input" maxLength={300} value={description} onChange={(e) => setDescription(e.target.value)} />
-        </div>
+          {error && <p className="alert sm:col-span-12" role="alert">{error}</p>}
 
-        {error && <p className="alert sm:col-span-12" role="alert">{error}</p>}
-
-        <div className="flex flex-wrap justify-end gap-2 sm:col-span-12">
-          {editing && (
-            <button type="button" className="btn w-full sm:w-auto" disabled={busy} onClick={resetForm}>
-              Cancel
+          <div className="flex flex-wrap justify-end gap-2 sm:col-span-12">
+            {editing && (
+              <button type="button" className="btn w-full sm:w-auto" disabled={busy} onClick={resetForm}>
+                Cancel
+              </button>
+            )}
+            <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
+              <Icon name={editing ? 'save' : 'plus'} />
+              {busy ? 'Saving…' : editing ? 'Update Plan' : 'Create Plan'}
             </button>
-          )}
-          <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-            <Icon name={editing ? 'save' : 'plus'} />
-            {busy ? 'Saving…' : editing ? 'Update plan' : 'Add plan'}
-          </button>
-        </div>
-      </form>
+          </div>
+        </form>
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-slate-500">
-          {visiblePlans.length} plan(s)
-        </span>
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600">
-          <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
-          Show archived
-        </label>
-      </div>
+        {plans.error ? (
+          <p className="alert" role="alert">{plans.error}</p>
+        ) : !plans.data ? (
+          <p className="text-sm text-[#6E654E]">Loading plans…</p>
+        ) : visiblePlans.length === 0 ? (
+          <p className="rounded-lg border border-[#DDD6C5] px-4 py-6 text-center text-sm text-[#6E654E]">
+            No membership plans found.
+          </p>
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto rounded-xl border border-[#DDD6C5] bg-white sm:block">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#DDD6C5] bg-[#E2DCC7]/40 text-xs font-semibold text-[#51463F]">
+                    <th className="px-4 py-3">Plan Name</th>
+                    <th className="px-4 py-3">Price</th>
+                    <th className="px-4 py-3">Duration</th>
+                    <th className="px-4 py-3">Duration Unit</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EEE9DC]">
+                  {visiblePlans.map((p) => (
+                    <tr key={p.id} className="hover:bg-[#F7F5EE]">
+                      <td className="px-4 py-3 font-medium text-[#302B27]">{p.name}</td>
+                      <td className="px-4 py-3 font-semibold tabular-nums text-[#302B27]">{inr(p.price)}</td>
+                      <td className="px-4 py-3 tabular-nums text-[#51463F]">{p.durationValue}</td>
+                      <td className="px-4 py-3 text-[#51463F]">
+                        {DURATION_UNITS.find((u) => u.value === p.durationUnit)?.label ?? p.durationUnit}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          className="btn min-h-8 px-2.5 py-1 text-xs"
+                          disabled={busy}
+                          onClick={() => startEdit(p)}
+                        >
+                          Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-      {plans.error ? (
-        <p className="alert" role="alert">{plans.error}</p>
-      ) : !plans.data ? (
-        <p className="text-sm text-slate-500">Loading plans…</p>
-      ) : visiblePlans.length === 0 ? (
-        <p className="rounded-lg border border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
-          No membership plans found.
-        </p>
-      ) : (
-        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-          {visiblePlans.map((p) => (
-            <li key={p.id} className="flex flex-wrap items-center gap-3 px-3.5 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900">
-                  <span>{p.name}</span>
-                  <span className="chip bg-slate-100 font-mono text-[11px] text-slate-600">{p.planCode}</span>
-                  {p.pricingType === 'VARIABLE' && (
-                    <span className="chip bg-amber-100 text-amber-900">Variable</span>
-                  )}
-                  {p.archivedAt ? (
-                    <span className="chip bg-red-100 text-red-800">Archived</span>
-                  ) : !p.active ? (
-                    <span className="chip bg-slate-100 text-slate-600">Inactive</span>
-                  ) : null}
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {p.durationValue} {p.durationUnit.toLowerCase()} ·{' '}
-                  {p.pricingType === 'VARIABLE' ? 'Trainer variable rate' : inr(p.price)}
-                  {p.description ? ` · ${p.description}` : ''}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {!p.archivedAt && (
-                  <>
-                    <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => startEdit(p)}>
-                      Edit
-                    </button>
-                    <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => void toggleActive(p)}>
-                      {p.active ? 'Deactivate' : 'Activate'}
-                    </button>
-                    <button type="button" className="btn px-2.5 py-1.5 text-xs text-red-700" disabled={busy} onClick={() => void archivePlan(p)}>
-                      Archive
-                    </button>
-                  </>
-                )}
-                {p.archivedAt && (
-                  <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => void restorePlan(p)}>
-                    Restore
+            <ul className="divide-y divide-[#EEE9DC] rounded-xl border border-[#DDD6C5] bg-white sm:hidden">
+              {visiblePlans.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-3 px-3.5 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-[#302B27]">{p.name}</p>
+                    <p className="mt-0.5 text-xs text-[#6E654E] tabular-nums">
+                      {inr(p.price)} · {p.durationValue}{' '}
+                      {DURATION_UNITS.find((u) => u.value === p.durationUnit)?.label ?? p.durationUnit}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn min-h-9 shrink-0 px-3 py-1.5 text-xs"
+                    disabled={busy}
+                    onClick={() => startEdit(p)}
+                  >
+                    Edit
                   </button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
     </div>
   );
@@ -620,16 +580,18 @@ function PersonalTrainingConfigCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  const validRate = /^\d{1,10}(\.\d{1,2})?$/.test(rate.trim()) && Number(rate.trim()) > 0;
-  const exampleTotal = validRate ? String(Number(rate.trim()) * 10) : null;
+  const rateCheck = validateDecimalInput(rate, {
+    label: 'Price per section',
+    required: active,
+  });
+  const validRate = rateCheck.value !== undefined && !rateCheck.error;
+  const exampleTotal = validRate ? String(Number(rateCheck.value) * 10) : null;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const trimmed = rate.trim();
-    if (trimmed && (!/^\d{1,10}(\.\d{1,2})?$/.test(trimmed) || Number(trimmed) <= 0)) {
-      return setError('Price per section must be greater than ₹0.');
-    }
-    if (active && (!trimmed || Number(trimmed) <= 0)) {
+    if (rateCheck.error) return setError(rateCheck.error);
+    const trimmed = rateCheck.value;
+    if (active && !trimmed) {
       return setError('Enter a price per section before activating Personal Training.');
     }
     setBusy(true);
@@ -678,13 +640,12 @@ function PersonalTrainingConfigCard({
           <label className="label" htmlFor="pt-rate-per-section">
             Price per section (₹) *
           </label>
-          <input
+          <NumericInput
             id="pt-rate-per-section"
-            className="input tabular-nums"
-            inputMode="decimal"
+            mode="decimal"
             value={rate}
-            onChange={(e) => {
-              setRate(e.target.value);
+            onValueChange={(v) => {
+              setRate(v);
               setError(undefined);
             }}
           />

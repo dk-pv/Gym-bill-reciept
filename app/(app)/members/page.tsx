@@ -4,7 +4,6 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
-import { useConfirm } from '@/components/confirm-provider';
 import { Icon } from '@/components/icon';
 import { ListSkeleton } from '@/components/skeletons';
 
@@ -16,7 +15,6 @@ const RenewMemberModal = dynamic(
   () => import('@/components/member-form-modal').then((m) => m.RenewMemberModal),
   { ssr: false },
 );
-import { useToast } from '@/components/toast-provider';
 import { api } from '@/lib/api/client';
 import type { Member, MemberStatus } from '@/lib/api/types';
 import { formatDisplayPhone } from '@/lib/countries';
@@ -40,12 +38,9 @@ const STATUS_LABEL: Record<MemberStatus, string> = {
 
 export default function MembersPage() {
   const { admin, loading: authLoading, openLogin } = useAuth();
-  const confirm = useConfirm();
-  const toast = useToast();
 
   const [q, setQ] = useState('');
   const [membershipPlanId, setMembershipPlanId] = useState('');
-  const [status, setStatus] = useState<MemberStatus | ''>('');
   const [registeredFrom, setRegisteredFrom] = useState('');
   const [registeredTo, setRegisteredTo] = useState('');
   const [expiryFrom, setExpiryFrom] = useState('');
@@ -64,7 +59,6 @@ export default function MembersPage() {
     ? JSON.stringify({
         q: debouncedQ,
         membershipPlanId,
-        status,
         registeredFrom,
         registeredTo,
         expiryFrom,
@@ -82,7 +76,6 @@ export default function MembersPage() {
             pageSize: 20,
             q: debouncedQ || undefined,
             membershipPlanId: membershipPlanId || undefined,
-            status: status || undefined,
             registeredFrom: registeredFrom || undefined,
             registeredTo: registeredTo || undefined,
             expiryFrom: expiryFrom || undefined,
@@ -110,7 +103,6 @@ export default function MembersPage() {
   const hasFilters = !!(
     q ||
     membershipPlanId ||
-    status ||
     registeredFrom ||
     registeredTo ||
     expiryFrom ||
@@ -120,37 +112,12 @@ export default function MembersPage() {
   const clearFilters = () => {
     setQ('');
     setMembershipPlanId('');
-    setStatus('');
     setRegisteredFrom('');
     setRegisteredTo('');
     setExpiryFrom('');
     setExpiryTo('');
     setPage(1);
   };
-
-  async function archiveMember(m: Member) {
-    await confirm({
-      title: `Archive ${m.name}?`,
-      description: `Archived members (${m.memberCode}) stay in the database and preserve all historical receipts.`,
-      confirmLabel: 'Archive member',
-      tone: 'danger',
-      successMessage: `${m.name} archived.`,
-      onConfirm: async () => {
-        await api.archiveMember(m.id);
-        setRefreshKey((n) => n + 1);
-      },
-    });
-  }
-
-  async function restoreMember(m: Member) {
-    try {
-      await api.restoreMember(m.id);
-      toast.success(`${m.name} restored.`);
-      setRefreshKey((n) => n + 1);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Unable to restore member.');
-    }
-  }
 
   return (
     <div className="space-y-4">
@@ -163,7 +130,7 @@ export default function MembersPage() {
       </div>
 
       <div className="card space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div className="sm:col-span-2">
             <label className="label" htmlFor="mem-search">Search</label>
             <div className="relative">
@@ -195,24 +162,6 @@ export default function MembersPage() {
               {(plans.data ?? []).map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
-            </select>
-          </div>
-          <div>
-            <label className="label" htmlFor="mem-filter-status">Status</label>
-            <select
-              id="mem-filter-status"
-              className="input"
-              value={status}
-              onChange={(e) => {
-                setStatus(e.target.value as MemberStatus | '');
-                setPage(1);
-              }}
-            >
-              <option value="">Active / Inactive / Expired</option>
-              <option value="ACTIVE">Active</option>
-              <option value="INACTIVE">Inactive</option>
-              <option value="EXPIRED">Expired</option>
-              <option value="ARCHIVED">Archived</option>
             </select>
           </div>
         </div>
@@ -319,7 +268,7 @@ export default function MembersPage() {
                         <button type="button" className="btn min-h-8 px-2.5 py-1 text-xs" onClick={() => setEditing(m)}>
                           Edit
                         </button>
-                        {m.status !== 'ARCHIVED' ? (
+                        {m.status !== 'ARCHIVED' && (
                           <>
                             <Link className="btn-primary min-h-8 px-2.5 py-1 text-xs" href={`/?memberId=${m.id}`}>
                               Receipt
@@ -327,14 +276,7 @@ export default function MembersPage() {
                             <button type="button" className="btn min-h-8 px-2.5 py-1 text-xs" onClick={() => setRenewing(m)}>
                               Renew
                             </button>
-                            <button type="button" className="btn min-h-8 px-2.5 py-1 text-xs text-red-700" onClick={() => void archiveMember(m)}>
-                              Archive
-                            </button>
                           </>
-                        ) : (
-                          <button type="button" className="btn min-h-8 px-2.5 py-1 text-xs" onClick={() => void restoreMember(m)}>
-                            Restore
-                          </button>
                         )}
                       </div>
                     </td>
@@ -373,18 +315,11 @@ export default function MembersPage() {
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <Link className="btn text-xs" href={`/members/${m.id}`}>View</Link>
                   <button type="button" className="btn text-xs" onClick={() => setEditing(m)}>Edit</button>
-                  {m.status !== 'ARCHIVED' ? (
+                  {m.status !== 'ARCHIVED' && (
                     <>
                       <Link className="btn-primary text-xs" href={`/?memberId=${m.id}`}>Create receipt</Link>
                       <button type="button" className="btn text-xs" onClick={() => setRenewing(m)}>Renew</button>
-                      <button type="button" className="btn col-span-2 text-xs text-red-700" onClick={() => void archiveMember(m)}>
-                        Archive member
-                      </button>
                     </>
-                  ) : (
-                    <button type="button" className="btn col-span-2 text-xs" onClick={() => void restoreMember(m)}>
-                      Restore member
-                    </button>
                   )}
                 </div>
               </div>

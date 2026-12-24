@@ -91,7 +91,6 @@ interface NavItem {
 
 const ADMIN_NAV_ITEMS: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: 'dashboard' },
-  { href: '/admin/receipts', label: 'Receipts', icon: 'history' },
   { href: '/members', label: 'Members', icon: 'member' },
   { href: '/plans', label: 'Membership Plans', icon: 'plans' },
   { href: '/products', label: 'Products', icon: 'products' },

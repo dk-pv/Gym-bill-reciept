@@ -167,18 +167,39 @@ async function request<T>(
   return (res.headers.get('content-type')?.includes('json') ? res.json() : res.blob()) as Promise<T>;
 }
 
-/** Why a request got no answer: offline, server unreachable, or CORS refused this origin. */
+/** Why a request got no answer: offline, transient drop, server unreachable, or genuine CORS block. */
 async function unreachable() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return 'No internet connection. Check your network and try again.';
   }
-  // A no-cors request needs no CORS permission, so it succeeds whenever the server answers.
+  const sameOrigin =
+    API_URL.startsWith('/') ||
+    (typeof window !== 'undefined' &&
+      new URL(API_URL, window.location.origin).origin === window.location.origin);
+
+  // If a CORS-mode /health request gets any HTTP response (even 401/503), CORS is working
+  // and the original request failed due to a transient network drop or gateway timeout.
+  const corsReachable = await fetch(`${API_URL}/health`, {
+    mode: 'cors',
+    cache: 'no-store',
+  }).then(
+    () => true,
+    () => false,
+  );
+  if (corsReachable) {
+    return 'Connection interrupted. Please try again.';
+  }
+  if (sameOrigin) {
+    return 'Billing server unreachable. Please try again.';
+  }
+
+  // Only blame CORS on cross-origin setups when no-cors succeeds while cors mode fails.
   const running = await fetch(`${API_URL}/health`, { mode: 'no-cors', cache: 'no-store' }).then(
     () => true,
     () => false,
   );
-  return running
-    ? `Request blocked by CORS for ${location.origin}. Check CORS_ORIGINS.`
+  return running && typeof window !== 'undefined'
+    ? `Request blocked by CORS for ${window.location.origin}. Check CORS_ORIGINS.`
     : 'Billing server unreachable. Make sure the backend is running.';
 }
 
@@ -362,6 +383,7 @@ export const api = {
     to?: string;
     status?: ReceiptStatus;
     paymentMethod?: PaymentMethod;
+    membershipPlanId?: string;
   }) => request<AdminReceiptsPage>(`/admin/receipts${q(params)}`),
   voidReceipt: (id: string, reason: string) =>
     request<Receipt>(`/receipts/${id}/void`, { method: 'POST', json: { reason } }),

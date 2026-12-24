@@ -164,7 +164,7 @@ export type GymSettings = {
 };
 
 export interface MembershipPlanInput {
-  planCode: string;
+  planCode?: string;
   name: string;
   description?: string;
   durationValue: number;
@@ -484,8 +484,8 @@ export interface AdminReceiptsPage {
 }
 
 export interface AdminDashboard {
-  today: { receiptCount: number; totalAmount: Money };
-  month: { receiptCount: number; totalAmount: Money };
-  members: { total: number; active: number; expiringSoon: number };
-  recentReceipts: ReceiptSummary[];
+  totalReceipts: number;
+  activeStaff: number;
+  thisMonthReceipts: number;
+  lastMonthReceipts: number;
 }

@@ -4,10 +4,12 @@ import { useEffect, useState } from 'react';
 import { api, assetUrl, errorMessage } from '@/lib/api/client';
 import type { AssetKind, CatalogueItem, GymSettings, GymSettingsInput } from '@/lib/api/types';
 import { displayCatalogueName, inr, isLegacyMembershipCatalogueItem, isTemporaryCatalogueItem } from '@/lib/format';
+import { validateDecimalInput } from '@/lib/numeric';
 import { useApi } from '@/lib/use-api';
 import { useConfirm } from './confirm-provider';
 import { CountryCodePhoneInput } from './country-code-phone-input';
 import { Icon } from './icon';
+import { NumericInput } from './numeric-input';
 import { useToast } from './toast-provider';
 
 const ALLOWED_FILE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -468,16 +470,31 @@ export function CatalogueManager({
   }
 
   async function saveItem() {
-    if (!name.trim() || !price.trim()) {
-      return setError('Name and price are required.');
+    if (!name.trim()) {
+      return setError('Name is required.');
+    }
+    const priceCheck = validateDecimalInput(price, { label: 'Price', allowZero: true });
+    if (priceCheck.error) {
+      return setError(priceCheck.error);
+    }
+    const gstCheck = gstEnabled
+      ? validateDecimalInput(gstRate, {
+          label: 'GST %',
+          allowZero: true,
+          max: 100,
+          required: false,
+        })
+      : {};
+    if (gstCheck.error) {
+      return setError(gstCheck.error);
     }
     setBusy(true);
     setError(undefined);
     try {
       const payload = {
         name: name.trim(),
-        price: price.trim(),
-        ...(gstEnabled ? { gstRate: gstRate.trim() || '0', sacCode: sacCode.trim() || undefined } : {}),
+        price: priceCheck.value!,
+        ...(gstEnabled ? { gstRate: gstCheck.value ?? '0', sacCode: sacCode.trim() || undefined } : {}),
       };
       if (editing) {
         await api.updateCatalogueItem(editing.id, payload);
@@ -538,13 +555,30 @@ export function CatalogueManager({
         </div>
         <div className="sm:col-span-3">
           <label className="label" htmlFor="cat-price">Price (₹)</label>
-          <input id="cat-price" className="input" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+          <NumericInput
+            id="cat-price"
+            mode="decimal"
+            value={price}
+            onValueChange={(v) => {
+              setPrice(v);
+              setError(undefined);
+            }}
+          />
         </div>
         {gstEnabled && (
           <>
             <div className="sm:col-span-2">
               <label className="label" htmlFor="cat-gst">GST %</label>
-              <input id="cat-gst" className="input" inputMode="decimal" value={gstRate} onChange={(e) => setGstRate(e.target.value)} />
+              <NumericInput
+                id="cat-gst"
+                mode="decimal"
+                max={100}
+                value={gstRate}
+                onValueChange={(v) => {
+                  setGstRate(v);
+                  setError(undefined);
+                }}
+              />
             </div>
             <div className="sm:col-span-2">
               <label className="label" htmlFor="cat-sac">SAC</label>

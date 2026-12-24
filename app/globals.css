@@ -49,6 +49,14 @@ body {
   .input {
     @apply min-h-10 w-full rounded-lg border border-[#DDD6C5] bg-white px-3 py-2 text-sm text-[#302B27] outline-none placeholder:text-[#887E63] focus:border-[#B6A369] focus:ring-2 focus:ring-[#E2DCC7] disabled:bg-[#F1F0E9] disabled:text-[#6E654E];
   }
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type='number'] {
+    -moz-appearance: textfield;
+  }
   .btn,
   .btn-primary {
     @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;

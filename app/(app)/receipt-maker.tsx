@@ -12,7 +12,9 @@ import { BnbReceipt, useMixcase } from '@/components/bnb-receipt';
 import { useConfirm } from '@/components/confirm-provider';
 import { Icon, type IconName } from '@/components/icon';
 import { MemberDetailsFields } from '@/components/member-selector';
+import { NumericInput } from '@/components/numeric-input';
 import { ReceiptActions } from '@/components/receipt-actions';
+import { validateIntegerInput } from '@/lib/numeric';
 import { ReceiptMakerSkeleton } from '@/components/skeletons';
 
 const BillingMemberModal = dynamic(
@@ -61,7 +63,9 @@ const money = (s: string) => (MONEY.test(s) ? s : undefined);
 interface FormLine {
   catalogueItemId: string;
   quantity: number;
+  quantityText?: string;
   ptSections?: number;
+  ptSectionsText?: string;
   ptDurationMonths?: number;
 }
 
@@ -436,6 +440,7 @@ function Editor({
 
   // Validate configured rate, sections, and 1-12 month duration for Personal Training / variable services.
   const variableErrorsByCatId = new Map<string, string>();
+  const quantityErrorsByCatId = new Map<string, string>();
   for (const l of form.lines) {
     const item = byId.get(l.catalogueItemId);
     if (item?.membershipPlan?.pricingType === 'VARIABLE') {
@@ -446,14 +451,29 @@ function Editor({
             ? 'Personal Training rate is not configured.'
             : `${item.name} rate is not configured.`,
         );
-      } else if (!l.ptSections || l.ptSections < 1 || l.ptSections > 100) {
-        variableErrorsByCatId.set(l.catalogueItemId, 'Select number of sections.');
-      } else if (!l.ptDurationMonths || l.ptDurationMonths < 1 || l.ptDurationMonths > 12) {
-        variableErrorsByCatId.set(l.catalogueItemId, 'Select duration (1–12 months).');
+      } else {
+        const secCheck = validateIntegerInput(
+          l.ptSectionsText ?? String(l.ptSections ?? 1),
+          { label: 'Number of sections', min: 1, max: 100 },
+        );
+        if (secCheck.error) {
+          variableErrorsByCatId.set(l.catalogueItemId, secCheck.error);
+        } else if (!l.ptDurationMonths || l.ptDurationMonths < 1 || l.ptDurationMonths > 12) {
+          variableErrorsByCatId.set(l.catalogueItemId, 'Select duration (1–12 months).');
+        }
+      }
+    } else {
+      const qtyCheck = validateIntegerInput(
+        l.quantityText ?? String(l.quantity),
+        { label: 'Quantity', min: 1, max: 1000 },
+      );
+      if (qtyCheck.error) {
+        quantityErrorsByCatId.set(l.catalogueItemId, qtyCheck.error);
       }
     }
   }
   const firstVariableError = variableErrorsByCatId.values().next().value;
+  const firstQuantityError = quantityErrorsByCatId.values().next().value;
 
   const quoteItems: ReceiptLineInput[] = form.lines.map((l) => {
     const item = byId.get(l.catalogueItemId);
@@ -491,7 +511,10 @@ function Editor({
     discount: money(form.discount),
     amountReceived: cash ? money(form.amountReceived) : undefined,
   };
-  const quoteKey = form.lines.length && !firstVariableError ? JSON.stringify(quoteInput) : '';
+  const quoteKey =
+    form.lines.length && !firstVariableError && !firstQuantityError
+      ? JSON.stringify(quoteInput)
+      : '';
   const debounced = useDebounced(quoteKey, 200);
   const quote = useApi(() => (debounced ? api.quote(JSON.parse(debounced)) : Promise.resolve(null)), debounced);
   const shown = quote.data ?? null;
@@ -621,8 +644,12 @@ function Editor({
     if (!id) return;
     setLines((ls) =>
       ls.some((l) => l.catalogueItemId === id)
-        ? ls.map((l) => (l.catalogueItemId === id ? { ...l, quantity: Math.min(l.quantity + 1, 1000) } : l))
-        : [...ls, { catalogueItemId: id, quantity: 1 }],
+        ? ls.map((l) => {
+            if (l.catalogueItemId !== id) return l;
+            const nextQty = Math.min(l.quantity + 1, 1000);
+            return { ...l, quantity: nextQty, quantityText: String(nextQty) };
+          })
+        : [...ls, { catalogueItemId: id, quantity: 1, quantityText: '1' }],
     );
   }
 
@@ -660,6 +687,17 @@ function Editor({
       setServicesOpen(true);
       flushSync(() => setView('edit'));
       setError(firstVariableError);
+      return;
+    }
+    if (firstQuantityError) {
+      const fixedCatId = selectedFixedPlan?.catalogueItemId;
+      if (fixedCatId && quantityErrorsByCatId.has(fixedCatId)) {
+        setServicesOpen(true);
+      } else {
+        setProductsOpen(true);
+      }
+      flushSync(() => setView('edit'));
+      setError(firstQuantityError);
       return;
     }
     if (phoneError) {
@@ -1017,15 +1055,39 @@ function Editor({
                     </p>
                   </div>
                   <Quantity
-                    value={fixedPlanLine.quantity}
+                    textValue={fixedPlanLine.quantityText ?? String(fixedPlanLine.quantity)}
+                    numericValue={fixedPlanLine.quantity}
                     name={selectedFixedPlan.name}
-                    onChange={(quantity) =>
+                    error={quantityErrorsByCatId.get(selectedFixedPlan.catalogueItemId)}
+                    onTextChange={(quantityText) => {
+                      const parsed = validateIntegerInput(quantityText, {
+                        label: 'Quantity',
+                        min: 1,
+                        max: 1000,
+                      });
                       setLines((ls) =>
                         ls.map((l) =>
-                          l.catalogueItemId === selectedFixedPlan.catalogueItemId ? { ...l, quantity } : l,
+                          l.catalogueItemId === selectedFixedPlan.catalogueItemId
+                            ? {
+                                ...l,
+                                quantityText,
+                                ...(parsed.value !== undefined ? { quantity: parsed.value } : {}),
+                              }
+                            : l,
                         ),
-                      )
-                    }
+                      );
+                      setError(undefined);
+                    }}
+                    onStep={(quantity) => {
+                      setLines((ls) =>
+                        ls.map((l) =>
+                          l.catalogueItemId === selectedFixedPlan.catalogueItemId
+                            ? { ...l, quantity, quantityText: String(quantity) }
+                            : l,
+                        ),
+                      );
+                      setError(undefined);
+                    }}
                   />
                   <span className="min-w-20 text-right text-sm font-semibold tabular-nums text-[#302B27]">
                     {fresh && quoted(selectedFixedPlan.catalogueItemId)
@@ -1074,12 +1136,41 @@ function Editor({
                                     </label>
                                     <SectionCount
                                       id={`pt-sections-${vp.id}`}
-                                      value={line.ptSections ?? 1}
-                                      onChange={(ptSections) => {
+                                      textValue={line.ptSectionsText ?? String(line.ptSections ?? 1)}
+                                      numericValue={line.ptSections ?? 1}
+                                      error={feeErr && Number(vp.price) > 0 ? feeErr : undefined}
+                                      onTextChange={(ptSectionsText) => {
+                                        const parsed = validateIntegerInput(ptSectionsText, {
+                                          label: 'Number of sections',
+                                          min: 1,
+                                          max: 100,
+                                        });
                                         setLines((ls) =>
                                           ls.map((l) =>
                                             l.catalogueItemId === vp.catalogueItemId
-                                              ? { ...l, quantity: 1, ptSections }
+                                              ? {
+                                                  ...l,
+                                                  quantity: 1,
+                                                  ptSectionsText,
+                                                  ...(parsed.value !== undefined
+                                                    ? { ptSections: parsed.value }
+                                                    : {}),
+                                                }
+                                              : l,
+                                          ),
+                                        );
+                                        setError(undefined);
+                                      }}
+                                      onStep={(ptSections) => {
+                                        setLines((ls) =>
+                                          ls.map((l) =>
+                                            l.catalogueItemId === vp.catalogueItemId
+                                              ? {
+                                                  ...l,
+                                                  quantity: 1,
+                                                  ptSections,
+                                                  ptSectionsText: String(ptSections),
+                                                }
                                               : l,
                                           ),
                                         );
@@ -1216,13 +1307,41 @@ function Editor({
                             )}
                           </div>
                           <Quantity
-                            value={line.quantity}
+                            textValue={line.quantityText ?? String(line.quantity)}
+                            numericValue={line.quantity}
                             name={name}
-                            onChange={(quantity) =>
+                            error={quantityErrorsByCatId.get(line.catalogueItemId)}
+                            onTextChange={(quantityText) => {
+                              const parsed = validateIntegerInput(quantityText, {
+                                label: 'Quantity',
+                                min: 1,
+                                max: 1000,
+                              });
                               setLines((ls) =>
-                                ls.map((l) => (l.catalogueItemId === line.catalogueItemId ? { ...l, quantity } : l)),
-                              )
-                            }
+                                ls.map((l) =>
+                                  l.catalogueItemId === line.catalogueItemId
+                                    ? {
+                                        ...l,
+                                        quantityText,
+                                        ...(parsed.value !== undefined
+                                          ? { quantity: parsed.value }
+                                          : {}),
+                                      }
+                                    : l,
+                                ),
+                              );
+                              setError(undefined);
+                            }}
+                            onStep={(quantity) => {
+                              setLines((ls) =>
+                                ls.map((l) =>
+                                  l.catalogueItemId === line.catalogueItemId
+                                    ? { ...l, quantity, quantityText: String(quantity) }
+                                    : l,
+                                ),
+                              );
+                              setError(undefined);
+                            }}
                           />
                           <span className="ml-auto w-20 text-right text-sm font-medium tabular-nums text-[#302B27] sm:w-24">
                             {amount ? inr(amount) : '…'}
@@ -1278,13 +1397,12 @@ function Editor({
               summary={discountError ? 'Invalid amount' : current && Number(current.discount) ? `${inr(current.discount)} off` : 'None'}
             >
               <Field label="Amount" id="discount" error={discountError}>
-                <input
+                <NumericInput
                   id="discount"
-                  className="input tabular-nums"
-                  inputMode="decimal"
+                  mode="decimal"
                   value={form.discount}
-                  onChange={set('discount')}
-                  aria-invalid={!!discountError}
+                  error={discountError}
+                  onValueChange={(discount) => setForm((f) => ({ ...f, discount }))}
                 />
               </Field>
             </Panel>
@@ -1335,13 +1453,14 @@ function Editor({
               {cash && (
                 <>
                   <Field label="Amount" id="amountReceived" error={receivedError}>
-                    <input
+                    <NumericInput
                       id="amountReceived"
-                      className="input tabular-nums"
-                      inputMode="decimal"
+                      mode="decimal"
                       value={form.amountReceived}
-                      onChange={set('amountReceived')}
-                      aria-invalid={!!receivedError}
+                      error={receivedError}
+                      onValueChange={(amountReceived) =>
+                        setForm((f) => ({ ...f, amountReceived }))
+                      }
                     />
                   </Field>
                   <Field label="Change" id="change">
@@ -1846,42 +1965,49 @@ function Locked({ label, wide, children }: { label: string; wide?: boolean; chil
 
 function SectionCount({
   id,
-  value,
-  onChange,
+  textValue,
+  numericValue,
+  error,
+  onTextChange,
+  onStep,
 }: {
   id: string;
-  value: number;
-  onChange: (n: number) => void;
+  textValue: string;
+  numericValue: number;
+  error?: string;
+  onTextChange: (value: string) => void;
+  onStep: (n: number) => void;
 }) {
-  const set = (n: number) => onChange(Math.max(1, Math.min(100, Math.round(n) || 1)));
   const step = 'grid size-10 shrink-0 place-items-center text-[#51463F] hover:bg-[#F7F5EE] disabled:opacity-40';
+  const cur = /^\d+$/.test(textValue.trim()) ? Number(textValue.trim()) : numericValue;
   return (
-    <div className="inline-flex w-full items-center overflow-hidden rounded-lg border border-[#DDD6C5] bg-white">
+    <div className="inline-flex w-full items-center overflow-hidden rounded-lg border border-[#DDD6C5] bg-white focus-within:border-[#B6A369] focus-within:ring-2 focus-within:ring-[#E2DCC7]">
       <button
         type="button"
         className={step}
         aria-label="Decrease number of sections"
-        disabled={value <= 1}
-        onClick={() => set(value - 1)}
+        disabled={cur <= 1}
+        onClick={() => onStep(Math.max(1, Math.min(100, cur - 1)))}
       >
         <Icon name="minus" />
       </button>
-      <input
+      <NumericInput
         id={id}
-        type="number"
-        className="min-w-0 flex-1 border-x border-[#DDD6C5] py-2 text-center text-sm tabular-nums outline-none [appearance:textfield] focus:bg-[#F7F5EE] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        mode="integer"
         min={1}
         max={100}
         required
-        value={value}
-        onChange={(e) => set(Number(e.target.value))}
+        error={error}
+        className="min-w-0 flex-1 border-x border-[#DDD6C5] bg-white px-2 py-2 text-center text-sm text-[#302B27] tabular-nums outline-none"
+        value={textValue}
+        onValueChange={onTextChange}
       />
       <button
         type="button"
         className={step}
         aria-label="Increase number of sections"
-        disabled={value >= 100}
-        onClick={() => set(value + 1)}
+        disabled={cur >= 100}
+        onClick={() => onStep(Math.max(1, Math.min(100, cur + 1)))}
       >
         <Icon name="plus" />
       </button>
@@ -1889,27 +2015,61 @@ function SectionCount({
   );
 }
 
-function Quantity({ value, name, onChange }: { value: number; name: string; onChange: (n: number) => void }) {
-  const set = (n: number) => onChange(Math.max(1, Math.min(1000, n || 1)));
-  const step = 'grid size-9 place-items-center text-[#51463F] hover:bg-[#F7F5EE] disabled:opacity-40';
+function Quantity({
+  textValue,
+  numericValue,
+  name,
+  error,
+  onTextChange,
+  onStep,
+}: {
+  textValue: string;
+  numericValue: number;
+  name: string;
+  error?: string;
+  onTextChange: (value: string) => void;
+  onStep: (n: number) => void;
+}) {
+  const cur = /^\d+$/.test(textValue.trim()) ? Number(textValue.trim()) : numericValue;
+  const step = 'grid size-9 shrink-0 place-items-center text-[#51463F] hover:bg-[#F7F5EE] disabled:opacity-40';
   return (
-    <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#DDD6C5] bg-white">
-      <button type="button" className={step} aria-label={`One less ${name}`} disabled={value <= 1} onClick={() => set(value - 1)}>
-        <Icon name="minus" />
-      </button>
-      <input
-        type="number"
-        className="w-12 border-x border-[#DDD6C5] py-1.5 text-center text-sm tabular-nums outline-none [appearance:textfield] focus:bg-[#F7F5EE] [&::-webkit-inner-spin-button]:appearance-none"
-        min={1}
-        max={1000}
-        required
-        aria-label={`Quantity of ${name}`}
-        value={value}
-        onChange={(e) => set(Number(e.target.value))}
-      />
-      <button type="button" className={step} aria-label={`One more ${name}`} disabled={value >= 1000} onClick={() => set(value + 1)}>
-        <Icon name="plus" />
-      </button>
+    <div className="flex flex-col items-end gap-1">
+      <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#DDD6C5] bg-white focus-within:border-[#B6A369] focus-within:ring-2 focus-within:ring-[#E2DCC7]">
+        <button
+          type="button"
+          className={step}
+          aria-label={`One less ${name}`}
+          disabled={cur <= 1}
+          onClick={() => onStep(Math.max(1, Math.min(1000, cur - 1)))}
+        >
+          <Icon name="minus" />
+        </button>
+        <NumericInput
+          mode="integer"
+          min={1}
+          max={1000}
+          required
+          error={error}
+          className="w-12 border-x border-[#DDD6C5] bg-white px-1 py-1.5 text-center text-sm text-[#302B27] tabular-nums outline-none"
+          aria-label={`Quantity of ${name}`}
+          value={textValue}
+          onValueChange={onTextChange}
+        />
+        <button
+          type="button"
+          className={step}
+          aria-label={`One more ${name}`}
+          disabled={cur >= 1000}
+          onClick={() => onStep(Math.max(1, Math.min(1000, cur + 1)))}
+        >
+          <Icon name="plus" />
+        </button>
+      </div>
+      {error && (
+        <p className="text-right text-[11px] text-red-700" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
