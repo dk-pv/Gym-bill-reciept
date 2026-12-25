@@ -12,6 +12,11 @@ import { api, errorMessage } from '@/lib/api/client';
 import type { StaffMember } from '@/lib/api/types';
 import { formatDisplayPhone, validateInternationalPhone } from '@/lib/countries';
 import { receiptDate, receiptTime } from '@/lib/format';
+import {
+  PASSWORD_HINT,
+  STRONG_PASSWORD_MESSAGE,
+  STRONG_PASSWORD_PATTERN,
+} from '@/lib/password';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 
@@ -376,7 +381,9 @@ function StaffFormModal({
     if (mobileErr) return setError(mobileErr);
 
     if (!staff) {
-      if (password.length < 8) return setError('Password must be at least 8 characters.');
+      if (!STRONG_PASSWORD_PATTERN.test(password)) {
+        return setError(STRONG_PASSWORD_MESSAGE);
+      }
       if (password !== confirmPassword) return setError('Passwords do not match.');
     }
 
@@ -495,6 +502,7 @@ function StaffFormModal({
                   <Icon name={showPassword ? 'eyeOff' : 'preview'} />
                 </button>
               </div>
+              <p className="mt-1 text-xs text-[#6E654E]">{PASSWORD_HINT}</p>
             </div>
 
             <div>
@@ -574,7 +582,9 @@ function ResetPasswordModal({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(undefined);
-    if (password.length < 8) return setError('Password must be at least 8 characters.');
+    if (!STRONG_PASSWORD_PATTERN.test(password)) {
+      return setError(STRONG_PASSWORD_MESSAGE);
+    }
     if (password !== confirmPassword) return setError('Passwords do not match.');
     setBusy(true);
     try {
@@ -624,6 +634,7 @@ function ResetPasswordModal({
               <Icon name={showPassword ? 'eyeOff' : 'preview'} />
             </button>
           </div>
+          <p className="mt-1 text-xs text-[#6E654E]">{PASSWORD_HINT}</p>
         </div>
         <div>
           <label className="label" htmlFor="rp-confirm">Confirm Password *</label>

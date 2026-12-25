@@ -11,12 +11,10 @@ import { api, errorMessage } from '@/lib/api/client';
 import type { AdminAccount } from '@/lib/api/types';
 import { formatDisplayPhone, validateInternationalPhone } from '@/lib/countries';
 import { receiptDate, receiptTime } from '@/lib/format';
+import { PASSWORD_HINT, STRONG_PASSWORD_PATTERN } from '@/lib/password';
 import { useApi } from '@/lib/use-api';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const STRONG_PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,200}$/;
-const PASSWORD_HINT =
-  'At least 8 characters with uppercase, lowercase, and a number.';
 
 export function AdminManagement() {
   const { user, isAdmin } = useAuth();

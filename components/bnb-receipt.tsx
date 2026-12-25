@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { API_URL, api } from '@/lib/api/client';
 import type { Receipt } from '@/lib/api/types';
 import { itemLabel, itemMoney, ptDetailLines, receiptDate, receiptDay, receiptMoney as money, receiptTime } from '@/lib/format';
@@ -35,12 +36,31 @@ export function useMixcase() {
   return useApi(() => api.fonts(), 'fonts').data?.mixcaseInstalled;
 }
 
+/** Isolated ticking clock so live preview updates never re-render the entire Receipt Maker form. */
+export function LiveIstDateTime({ initialIso }: { initialIso: string }) {
+  const [iso, setIso] = useState(initialIso);
+  useEffect(() => {
+    const t = setInterval(() => setIso(new Date().toISOString()), 1_000);
+    return () => clearInterval(t);
+  }, []);
+  return <>{`${receiptDate(iso)}, ${receiptTime(iso)}`}</>;
+}
+
+function LiveReceiptTimestampRow({ initialIso }: { initialIso: string }) {
+  const [iso, setIso] = useState(initialIso);
+  useEffect(() => {
+    const t = setInterval(() => setIso(new Date().toISOString()), 1_000);
+    return () => clearInterval(t);
+  }, []);
+  return <Row left={`DATE: ${receiptDate(iso)}`} right={`TIME: ${receiptTime(iso)}`} />;
+}
+
 /**
  * The one BAR N BOX receipt, in HTML: the live preview and the printout.
  * Same lines, order, sizes and spacing as the server PDF, backend/src/receipts/receipt-pdf.ts:
  * change both together. Paper colour, ink and measures are in globals.css (.bnb-receipt).
  */
-export function BnbReceipt({ r }: { r: Receipt }) {
+export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: boolean }) {
   const mixcase = useMixcase();
   const { issuer } = r;
   const widthMm = r.paperWidthMm === 80 || r.paperWidthMm === 100 || r.paperWidthMm === 120 ? r.paperWidthMm : 100;
@@ -93,7 +113,11 @@ export function BnbReceipt({ r }: { r: Receipt }) {
         )}
         <Rule />
         {/* As on the reference receipt, the receipt number is not printed (see receipt-pdf.ts). */}
-        <Row left={`DATE: ${receiptDate(r.issuedAt)}`} right={`TIME: ${receiptTime(r.issuedAt)}`} />
+        {liveClock ? (
+          <LiveReceiptTimestampRow initialIso={r.issuedAt} />
+        ) : (
+          <Row left={`DATE: ${receiptDate(r.issuedAt)}`} right={`TIME: ${receiptTime(r.issuedAt)}`} />
+        )}
         <Rule />
         {!r.memberName?.trim() || r.memberName === '-' || r.memberName === 'Walk-in' ? (
           <p>Customer: -</p>

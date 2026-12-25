@@ -8,7 +8,7 @@ import { flushSync } from 'react-dom';
 import { useAuth } from '@/components/auth-provider';
 import { BusinessDetailsForm, CatalogueManager, ReceiptDesignForm } from '@/components/admin-forms';
 import { PaperSettingsForm } from '@/components/admin-plan-member-forms';
-import { BnbReceipt, useMixcase } from '@/components/bnb-receipt';
+import { BnbReceipt, LiveIstDateTime, useMixcase } from '@/components/bnb-receipt';
 import { useConfirm } from '@/components/confirm-provider';
 import { Icon, type IconName } from '@/components/icon';
 import { MemberDetailsFields } from '@/components/member-selector';
@@ -300,15 +300,6 @@ export default function ReceiptMaker() {
   );
 }
 
-function useNow() {
-  const [now, setNow] = useState(() => new Date().toISOString());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date().toISOString()), 1_000);
-    return () => clearInterval(t);
-  }, []);
-  return now;
-}
-
 function Editor({
   catalogue,
   plans,
@@ -368,7 +359,7 @@ function Editor({
   const attempt = useRef<{ payload: string; key: string } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const now = useNow();
+  const [draftIssuedAt] = useState(() => new Date().toISOString());
   const asideRef = useRef<HTMLElement>(null);
   const mixcase = useMixcase();
 
@@ -915,7 +906,7 @@ function Editor({
     receiptNumber: 'Assigned on save',
     financialYear: '',
     status: 'ISSUED',
-    issuedAt: now,
+    issuedAt: draftIssuedAt,
     memberId: optional(form.memberId) ?? null,
     membershipPlanId: optional(derivedMembershipPlanId) ?? null,
     paperWidthMm: settings.paperWidthMm ?? 100,
@@ -1065,7 +1056,7 @@ function Editor({
           data-width={(saved ?? draft).paperWidthMm ?? 100}
           className={`receipt-sheet mx-auto w-fit transition-opacity ${!saved && !fresh && form.lines.length ? 'opacity-60' : ''}`}
         >
-          <BnbReceipt r={saved ?? draft} />
+          <BnbReceipt r={saved ?? draft} liveClock={!saved} />
         </div>
       </section>
     </>
@@ -1812,9 +1803,11 @@ function Editor({
           <dl className="contents">
             <Locked label="Receipt Number">{saved?.receiptNumber ?? 'Assigned on save'}</Locked>
             <Locked label="Date & Time (IST)">
-              {saved
-                ? `${receiptDate(saved.issuedAt)}, ${receiptTime(saved.issuedAt)}`
-                : `${receiptDate(now)}, ${receiptTime(now)}`}
+              {saved ? (
+                `${receiptDate(saved.issuedAt)}, ${receiptTime(saved.issuedAt)}`
+              ) : (
+                <LiveIstDateTime initialIso={draftIssuedAt} />
+              )}
             </Locked>
           </dl>
         </Panel>

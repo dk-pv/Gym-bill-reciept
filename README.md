@@ -2,9 +2,9 @@
 
 One page for the front desk: **fill in the receipt → live preview → save (with confirmation) → download PDF → print → share on WhatsApp.** There is one receipt design, BAR N BOX's. Its business details, layout and fonts are fixed; only the receipt's own fields are editable.
 
-All data comes from the NestJS API in `../backend`. This app has no database access, no server-side data fetching and no secrets.
+All data comes from the NestJS API in `../backend`. This app has no database access, no server-side secrets, and requires authenticated **Admin** or **Staff** login (`Email + Password` via HttpOnly JWT session cookies).
 
-> **Phase 1 has no login.** The page opens straight into the receipt maker. Anyone who can open the app or reach the API can issue and void receipts. Run both on the front-desk PC only (`127.0.0.1`), never on a public address. See `../backend/docs/DEPLOYMENT.md` §1.
+See `../backend/docs/DEPLOYMENT.md` for production Vercel proxy, Render, Neon, backup/PITR, and monitoring configuration.
 
 ## Setup
 
@@ -27,14 +27,16 @@ For the front-desk PC: `npm run build`, then `npm run start -- -H 127.0.0.1` (re
 | `npm test` | Checks the WhatsApp number rules and the receipt's printed formats (`lib/*.test.mjs`) |
 | `npx tsc --noEmit` | Type check (run `npx next typegen` first on a fresh checkout) |
 
-## One page
+## Application Routes
 
-`/` is the whole app: the receipt maker. There is no login, no template choice and no other page.
+- **`/login`** — Mandatory Email + Password sign-in (`ADMIN` redirects to `/dashboard`; `STAFF` redirects directly to `/`).
+- **`/`** — Receipt Maker (mandatory registered member, plans/products/custom items, sequential membership scheduling, Personal Training section billing, server-verified save, thermal/A4 PDF download, Print, and WhatsApp sharing).
+- **`/dashboard`** — Admin summary cards (`Total Receipts`, `Active Staff`, `Active Members`, `Expiring Soon`).
+- **`/admin/receipts`**, **`/members`**, **`/members/[id]`**, **`/plans`**, **`/products`**, **`/admin/staff`**, **`/admin/staff/[id]`**, **`/admin/audit`**, **`/admin/settings`** — Admin management pages.
 
-- The receipt history is the Google Sheet (`../backend/docs/GOOGLE-SHEETS.md`). The header shows whether it is up to date, with a Retry button only when receipts are waiting or failed.
-- **Recent receipts**, the last section of the editor, lists the latest 20 receipts (number, member, date and time, total, Void, and a Google Sheet badge: Synced, Pending, Failed or Not configured, exactly as the server reports it). Opening one shows the Sheet status in words, Download PDF, Print, WhatsApp and **Correct & reissue** (not offered once a receipt has been replaced).
-- After a save, **Correct this receipt** opens `/?reissue=<id>` on the same page: the form is pre-filled, a reason is required, and saving voids the original and issues a corrected receipt.
-- Items and prices, voiding without a replacement, and reprinting older receipts are done through the API (`../backend/README.md`, *Items, voids and older receipts*) until the client asks for screens for them.
+In production on Vercel, set `BACKEND_API_URL=https://<render-host>` and `NEXT_PUBLIC_API_URL=/api/v1` together to enable the same-origin `/api/v1/*` rewrite proxy so session cookies stay strictly first-party.
+
+Note: `@capacitor/cli@9.x` requires Node.js `>=24.0.0` when running `npx cap` CLI commands locally. On Android Capacitor APKs, PDF downloads, WhatsApp PDF sharing, and printing use the local `ReceiptNative` plugin (`MediaStore`, `FileProvider`, `PrintManager`) with automatic web fallback if unavailable (such as older installed APKs or browsers).
 
 ## The receipt maker (`app/(app)/receipt-maker.tsx`)
 

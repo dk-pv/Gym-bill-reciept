@@ -5,6 +5,12 @@ import { createPortal, flushSync } from 'react-dom';
 import { api, errorMessage } from '@/lib/api/client';
 import type { Receipt } from '@/lib/api/types';
 import { receiptMoney } from '@/lib/format';
+import {
+  isNativeReceiptAvailable,
+  printReceiptPdfNative,
+  saveReceiptPdfNative,
+  shareReceiptPdfNative,
+} from '@/lib/native-receipt';
 import { whatsAppNumber } from '@/lib/whatsapp';
 import { BnbReceipt } from './bnb-receipt';
 import { CountryCodePhoneInput } from './country-code-phone-input';
@@ -56,10 +62,14 @@ export function ReceiptActions({
     setNotice(undefined);
     try {
       const pdf = await api.receiptPdf(r.id);
-      download(pdf, pdfName);
+      const nativeSaved = await saveReceiptPdfNative(pdf, pdfName);
+      if (!nativeSaved) {
+        download(pdf, pdfName);
+      }
       void api.logReceiptAction(r.id, 'RECEIPT_DOWNLOADED').catch(() => undefined);
-      setNotice('PDF downloaded.');
-      toast.success('PDF downloaded.');
+      const msg = nativeSaved ? `Saved to ${nativeSaved.location}.` : 'PDF downloaded.';
+      setNotice(msg);
+      toast.success(msg);
     } catch (e) {
       const msg = errorMessage(e);
       setError(msg);
@@ -71,7 +81,26 @@ export function ReceiptActions({
 
   async function print() {
     if (!isSaved) return;
+    setError(undefined);
     setNotice(undefined);
+    if (isNativeReceiptAvailable()) {
+      setBusy(true);
+      try {
+        const pdf = await api.receiptPdf(r.id);
+        const printed = await printReceiptPdfNative(pdf, pdfName);
+        if (printed) {
+          void api.logReceiptAction(r.id, 'RECEIPT_PRINTED').catch(() => undefined);
+          return;
+        }
+      } catch (e) {
+        const msg = errorMessage(e);
+        setError(msg);
+        toast.error(msg);
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
     flushSync(() => setPrinting(true));
     await document.fonts.ready;
     window.addEventListener('afterprint', () => setPrinting(false), { once: true });
@@ -229,7 +258,8 @@ function WhatsAppDialog({
     );
   }, [r.id, pdfName]);
 
-  const nativeShare = !!file && !!navigator.canShare?.({ files: [file] });
+  const nativeAndroid = isNativeReceiptAvailable();
+  const nativeShare = !nativeAndroid && !!file && !!navigator.canShare?.({ files: [file] });
   const recipient = r.memberName && r.memberName !== '-' && r.memberName !== 'Walk-in' ? r.memberName : 'there';
   const text = `Hi ${recipient}, here is your ${r.issuer.businessName} receipt ${r.receiptNumber} for ${receiptMoney(r.total)}.`;
 
@@ -239,9 +269,21 @@ function WhatsAppDialog({
     return 'digits' in n ? n.digits : null;
   }
 
-  function openChat() {
+  async function openChat() {
     const digits = number();
     if (!digits || !file) return;
+    if (nativeAndroid) {
+      try {
+        const res = await shareReceiptPdfNative(file, file.name, text, false);
+        if (res) {
+          setDone('Share sheet opened. Confirm delivery in WhatsApp.');
+          return;
+        }
+      } catch (err) {
+        setError(errorMessage(err));
+        return;
+      }
+    }
     download(file, file.name);
     window.open(`https://wa.me/${digits}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
     setDone(
@@ -254,7 +296,24 @@ function WhatsAppDialog({
   function share(e: React.FormEvent) {
     e.preventDefault();
     setError(undefined);
-    if (!nativeShare) return openChat();
+    if (nativeAndroid) {
+      if (!number() || !file) return;
+      shareReceiptPdfNative(file, file.name, text, true).then(
+        (res) => {
+          if (res) {
+            setDone('Opened WhatsApp share. Confirm delivery in WhatsApp.');
+          } else {
+            void openChat();
+          }
+        },
+        (err: Error) => setError(errorMessage(err)),
+      );
+      return;
+    }
+    if (!nativeShare) {
+      void openChat();
+      return;
+    }
     if (!number() || !file) return;
     navigator.share({ files: [file], text }).then(
       () => setDone('Share sheet closed. Confirm delivery in WhatsApp.'),
