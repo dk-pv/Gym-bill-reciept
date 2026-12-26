@@ -86,6 +86,7 @@ function MemberFormModalInner({
   const [status, setStatus] = useState<MemberStatus>(member?.status ?? 'ACTIVE');
   const [notes, setNotes] = useState(member?.notes ?? '');
   const [busy, setBusy] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -114,6 +115,7 @@ function MemberFormModalInner({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (submittingRef.current || busy) return;
     setError(undefined);
     const trimmedName = name.trim();
     if (!trimmedName) return setError('Member name is required.');
@@ -133,40 +135,41 @@ function MemberFormModalInner({
 
     const payload: MemberInput = member
       ? {
-          memberCode: memberCode.trim().toUpperCase(),
-          name: trimmedName,
-          mobile: trimmedMobile || undefined,
-          email: trimmedEmail || undefined,
-          gender: gender || undefined,
-          dateOfBirth: dateOfBirth || undefined,
-          address: address.trim() || undefined,
-          membershipPlanId: membershipPlanId || undefined,
-          membershipStartDate: membershipPlanId || membershipStartDate ? membershipStartDate || undefined : undefined,
-          membershipExpiryDate: membershipExpiryDate || undefined,
-          status,
-          notes: notes.trim() || undefined,
-        }
+        memberCode: memberCode.trim().toUpperCase(),
+        name: trimmedName,
+        mobile: trimmedMobile || undefined,
+        email: trimmedEmail || undefined,
+        gender: gender || undefined,
+        dateOfBirth: dateOfBirth || undefined,
+        address: address.trim() || undefined,
+        membershipPlanId: membershipPlanId || undefined,
+        membershipStartDate: membershipPlanId || membershipStartDate ? membershipStartDate || undefined : undefined,
+        membershipExpiryDate: membershipExpiryDate || undefined,
+        status,
+        notes: notes.trim() || undefined,
+      }
       : {
-          name: trimmedName,
-          ...(trimmedMobile ? { mobile: trimmedMobile } : {}),
-          ...(gender ? { gender } : {}),
-        };
+        name: trimmedName,
+        ...(trimmedMobile ? { mobile: trimmedMobile } : {}),
+        ...(gender ? { gender } : {}),
+      };
 
+    submittingRef.current = true;
     setBusy(true);
     try {
       const saved = member
         ? await api.updateMember(member.id, {
-            ...payload,
-            mobile: trimmedMobile || (null as unknown as undefined),
-            email: trimmedEmail || (null as unknown as undefined),
-            gender: gender || (null as unknown as undefined),
-            dateOfBirth: dateOfBirth || (null as unknown as undefined),
-            address: address.trim() || (null as unknown as undefined),
-            membershipPlanId: membershipPlanId || (null as unknown as undefined),
-            membershipStartDate: membershipStartDate || (null as unknown as undefined),
-            membershipExpiryDate: membershipExpiryDate || (null as unknown as undefined),
-            notes: notes.trim() || (null as unknown as undefined),
-          })
+          ...payload,
+          mobile: trimmedMobile || (null as unknown as undefined),
+          email: trimmedEmail || (null as unknown as undefined),
+          gender: gender || (null as unknown as undefined),
+          dateOfBirth: dateOfBirth || (null as unknown as undefined),
+          address: address.trim() || (null as unknown as undefined),
+          membershipPlanId: membershipPlanId || (null as unknown as undefined),
+          membershipStartDate: membershipStartDate || (null as unknown as undefined),
+          membershipExpiryDate: membershipExpiryDate || (null as unknown as undefined),
+          notes: notes.trim() || (null as unknown as undefined),
+        })
         : await api.createMember(payload);
       toast.success(member ? 'Member updated successfully.' : 'Member created successfully.');
       onSaved(saved);
@@ -175,6 +178,7 @@ function MemberFormModalInner({
       setError(msg);
       toast.error(msg);
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }
@@ -426,6 +430,7 @@ function BillingMemberModalInner({
       ...(gender ? { gender } : {}),
     };
 
+    if (busy) return;
     setBusy(true);
     try {
       const created = await api.createBillingMember(payload);
@@ -574,6 +579,7 @@ function RenewMemberModalInner({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (!membershipPlanId) return setError('Select a membership plan.');
     setBusy(true);
     setError(undefined);

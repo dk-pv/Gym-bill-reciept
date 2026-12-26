@@ -18,7 +18,7 @@ const RenewMemberModal = dynamic(
   { ssr: false },
 );
 import { useToast } from '@/components/toast-provider';
-import { api } from '@/lib/api/client';
+import { api, errorMessage } from '@/lib/api/client';
 import type { MemberStatus, MembershipPeriodStatus } from '@/lib/api/types';
 import { formatDisplayPhone } from '@/lib/countries';
 import { inr, receiptDate, receiptDay, receiptTime } from '@/lib/format';
@@ -59,6 +59,7 @@ function MemberDetailInner() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [editOpen, setEditOpen] = useState(false);
   const [renewOpen, setRenewOpen] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   const detail = useApi(
     () => (admin && id ? api.getMember(id) : Promise.resolve(null)),
@@ -110,12 +111,16 @@ function MemberDetailInner() {
   }
 
   async function restore() {
+    if (restoring) return;
+    setRestoring(true);
     try {
       await api.restoreMember(m!.id);
       toast.success(`${m!.name} restored.`);
       setRefreshKey((n) => n + 1);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Unable to restore member.');
+      toast.error(errorMessage(e));
+    } finally {
+      setRestoring(false);
     }
   }
 
@@ -132,25 +137,25 @@ function MemberDetailInner() {
             <span className={`chip ${STATUS_STYLE[m.status]}`}>{m.status}</span>
           </div>
         </div>
-        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-          <button type="button" className="btn flex-1 sm:flex-none" onClick={() => setEditOpen(true)}>
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
+          <button type="button" className="btn w-full sm:w-auto" onClick={() => setEditOpen(true)}>
             Edit
           </button>
           {m.status !== 'ARCHIVED' ? (
             <>
-              <button type="button" className="btn flex-1 sm:flex-none" onClick={() => setRenewOpen(true)}>
+              <button type="button" className="btn w-full sm:w-auto" onClick={() => setRenewOpen(true)}>
                 Renew membership
               </button>
-              <Link className="btn-primary flex-1 sm:flex-none" href={`/?memberId=${m.id}`}>
+              <Link className="btn-primary w-full sm:w-auto" href={`/?memberId=${m.id}`}>
                 Create receipt
               </Link>
-              <button type="button" className="btn text-red-700" onClick={() => void archive()}>
+              <button type="button" className="btn w-full text-red-700 sm:w-auto" onClick={() => void archive()}>
                 Archive
               </button>
             </>
           ) : (
-            <button type="button" className="btn" onClick={() => void restore()}>
-              Restore
+            <button type="button" className="btn w-full sm:w-auto" disabled={restoring} onClick={() => void restore()}>
+              {restoring ? 'Restoring…' : 'Restore'}
             </button>
           )}
         </div>

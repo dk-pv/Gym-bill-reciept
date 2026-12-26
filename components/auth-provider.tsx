@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { createContext, use, useCallback, useEffect, useState } from 'react';
+import { createContext, use, useCallback, useEffect, useRef, useState } from 'react';
 import { api, resetAuthRefreshState, setUnauthorizedHandler } from '@/lib/api/client';
 import type { AdminUser } from '@/lib/api/types';
 import { useToast } from './toast-provider';
@@ -33,14 +33,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUserState] = useState<AdminUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const handlingUnauthorizedRef = useRef(false);
+  const signingOutRef = useRef(false);
 
   const setUser = useCallback((next: AdminUser | null) => {
-    if (next) resetAuthRefreshState();
+    if (next) {
+      resetAuthRefreshState();
+      handlingUnauthorizedRef.current = false;
+    }
     setUserState(next);
   }, []);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      // Collapse simultaneous 401 responses into a single session-clear and redirect.
+      if (handlingUnauthorizedRef.current) return;
+      handlingUnauthorizedRef.current = true;
       setUserState(null);
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
         router.replace('/login?reason=expired');
@@ -97,10 +105,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   const signOut = useCallback(async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
     try {
       await api.logout();
       toast.info('Signed out.');
+    } catch {
+      toast.info('Signed out.');
     } finally {
+      handlingUnauthorizedRef.current = false;
+      signingOutRef.current = false;
       setUserState(null);
       router.replace('/login');
     }

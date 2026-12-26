@@ -37,22 +37,21 @@ import type {
   UploadedAsset,
 } from './types';
 
+import {
+  ApiError,
+  errorMessage,
+  parseApiResponse,
+  resolveHttpErrorMessage,
+} from './error-utils';
+
+export { ApiError, errorMessage };
+
 /** The NestJS API. The browser talks only to it — never to the database. */
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:4000/api/v1').replace(/\/$/, '');
 
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    /** The error response, e.g. the new quote of a 409 on save. */
-    readonly body: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
-
-export const errorMessage = (e: unknown) =>
-  e instanceof Error ? e.message : 'Something went wrong. Try again.';
+const REQUEST_TIMEOUT_MS = 30_000;
+const REFRESH_TIMEOUT_MS = 15_000;
+const HEALTH_PROBE_TIMEOUT_MS = 5_000;
 
 type Options = {
   method?: string;
@@ -60,6 +59,7 @@ type Options = {
   file?: Blob;
   headers?: Record<string, string>;
   retryAuth?: boolean;
+  expectBlob?: boolean;
 };
 
 type RefreshOutcome = 'ok' | 'unauthorized' | 'unavailable';
@@ -77,14 +77,32 @@ export function resetAuthRefreshState() {
   refreshFailedUntil = 0;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function tryRefreshSession(): Promise<RefreshOutcome> {
   if (refreshPromise) return refreshPromise;
   if (Date.now() < refreshFailedUntil) return 'unauthorized';
-  refreshPromise = fetch(`${API_URL}/auth/refresh`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'x-csrf-protection': '1' },
-  })
+  refreshPromise = fetchWithTimeout(
+    `${API_URL}/auth/refresh`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'x-csrf-protection': '1' },
+    },
+    REFRESH_TIMEOUT_MS,
+  )
     .then((r): RefreshOutcome => {
       if (r.ok) {
         refreshFailedUntil = 0;
@@ -107,16 +125,14 @@ async function tryRefreshSession(): Promise<RefreshOutcome> {
 /** Sends HttpOnly session cookies alongside CSRF protection on state-changing routes. */
 async function request<T>(
   path: string,
-  { method = 'GET', json, file, headers, retryAuth = true }: Options = {},
+  { method = 'GET', json, file, headers, retryAuth = true, expectBlob = false }: Options = {},
 ): Promise<T> {
-  const send = async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    try {
-      return await fetch(`${API_URL}${path}`, {
+  const send = () =>
+    fetchWithTimeout(
+      `${API_URL}${path}`,
+      {
         method,
         credentials: 'include',
-        signal: controller.signal,
         headers: {
           // Required by the API on every change, so other websites cannot post to it.
           ...(method !== 'GET' && { 'x-csrf-protection': '1' }),
@@ -125,11 +141,9 @@ async function request<T>(
           ...headers,
         },
         body: file ?? (json === undefined ? undefined : JSON.stringify(json)),
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+      },
+      REQUEST_TIMEOUT_MS,
+    );
 
   let res: Response;
   try {
@@ -156,18 +170,10 @@ async function request<T>(
   }
 
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { message?: string | string[] };
-    const rawMessage = Array.isArray(body.message) ? body.message.join('. ') : body.message;
-    const message =
-      res.status === 503
-        ? rawMessage || 'Service temporarily unavailable. Please try again.'
-        : res.status >= 500
-          ? 'Server error. Please try again.'
-          : rawMessage || `Request failed (${res.status})`;
-    throw new ApiError(res.status, message, body);
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    throw new ApiError(res.status, resolveHttpErrorMessage(res.status, body), body);
   }
-  if (res.status === 204) return undefined as T;
-  return (res.headers.get('content-type')?.includes('json') ? res.json() : res.blob()) as Promise<T>;
+  return parseApiResponse<T>(res, expectBlob);
 }
 
 /** Why a request got no answer: offline, transient drop, server unreachable, or genuine CORS block. */
@@ -182,10 +188,11 @@ async function unreachable() {
 
   // If a CORS-mode /health request gets any HTTP response (even 401/503), CORS is working
   // and the original request failed due to a transient network drop or gateway timeout.
-  const corsReachable = await fetch(`${API_URL}/health`, {
-    mode: 'cors',
-    cache: 'no-store',
-  }).then(
+  const corsReachable = await fetchWithTimeout(
+    `${API_URL}/health`,
+    { mode: 'cors', cache: 'no-store' },
+    HEALTH_PROBE_TIMEOUT_MS,
+  ).then(
     () => true,
     () => false,
   );
@@ -197,7 +204,11 @@ async function unreachable() {
   }
 
   // Only blame CORS on cross-origin setups when no-cors succeeds while cors mode fails.
-  const running = await fetch(`${API_URL}/health`, { mode: 'no-cors', cache: 'no-store' }).then(
+  const running = await fetchWithTimeout(
+    `${API_URL}/health`,
+    { mode: 'no-cors', cache: 'no-store' },
+    HEALTH_PROBE_TIMEOUT_MS,
+  ).then(
     () => true,
     () => false,
   );
@@ -267,6 +278,11 @@ export const api = {
   updateSettings: (input: GymSettingsInput) => request<GymSettings>('/settings', { method: 'PUT', json: input }),
   updatePaperWidth: (paperWidthMm: PaperWidthMm) =>
     request<GymSettings>('/settings/paper', { method: 'PUT', json: { paperWidthMm } }),
+  updatePersonalTrainingSettings: (input: { ptEnabled: boolean; ptRatePerSession?: string }) =>
+    request<{ ptEnabled: boolean; ptRatePerSession: string }>('/settings/personal-training', {
+      method: 'PUT',
+      json: input,
+    }),
   updateMemberIdConfig: (input: MemberIdConfigInput) =>
     request<GymSettings>('/settings/member-id', { method: 'PUT', json: input }),
   previewMemberId: (params?: {
@@ -413,5 +429,6 @@ export const api = {
     }),
   getReceipt: (id: string) => request<Receipt>(`/receipts/${id}`),
   /** The thermal receipt PDF for an existing saved receipt. */
-  receiptPdf: (id: string) => request<Blob>(`/receipts/${id}/pdf${q({ format: 'thermal' })}`),
+  receiptPdf: (id: string) =>
+    request<Blob>(`/receipts/${id}/pdf${q({ format: 'thermal' })}`, { expectBlob: true }),
 };

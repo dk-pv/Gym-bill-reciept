@@ -121,10 +121,14 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
         <Rule />
         {!r.memberName?.trim() || r.memberName === '-' || r.memberName === 'Walk-in' ? (
           <p>Customer: -</p>
+        ) : r.memberName.trim() === 'Walk-in Customer' ? (
+          <p>Customer: Walk-in Customer</p>
         ) : (
           <p>MEMBER: {breakable(r.memberName)}</p>
         )}
-        <p>MEMBER ID: {breakable(r.memberCode ?? '-')}</p>
+        {r.memberName?.trim() !== 'Walk-in Customer' && (
+          <p>MEMBER ID: {breakable(r.memberCode ?? '-')}</p>
+        )}
         <p>MEMBERSHIP: {breakable(r.membershipType ?? '-')}</p>
         <Rule />
         {r.items.map((item) => {
@@ -187,9 +191,17 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
             )}
           </div>
         )}
-        <p className="c gap">
-          {issuer.validityLabel?.trim() || 'MEMBERSHIP VALID THRU'}: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}
-        </p>
+        {!(
+          r.items.length > 0 &&
+          r.items.every((item) =>
+            Boolean(item.ptSections && item.ptDurationMonths && item.ptRatePerSection),
+          ) &&
+          !r.membershipEnd
+        ) && (
+          <p className="c gap">
+            {issuer.validityLabel?.trim() || 'MEMBERSHIP VALID THRU'}: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}
+          </p>
+        )}
         <div className="gap">
           {r.reissuedFrom && (
             <p className="c" style={{ fontSize: '0.9em' }}>

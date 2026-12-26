@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth-provider";
 import { ConfirmProvider } from "@/components/confirm-provider";
@@ -19,6 +19,15 @@ export const metadata: Metadata = {
   title: "BAR N BOX · Gym Billing",
   description: "BAR N BOX Gym Billing and Member Management System",
   robots: { index: false, follow: false },
+};
+
+// Keep pinch-zoom enabled for accessibility (no userScalable: false / maximumScale: 1).
+// viewportFit: "cover" lets env(safe-area-inset-*) report Dynamic Island/notch/home-indicator insets.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#e2dcc7",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

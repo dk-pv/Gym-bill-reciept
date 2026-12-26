@@ -63,9 +63,9 @@ export const ptDetailLines = (
 ): string[] | null => {
   if (!ptSections || !ptDurationMonths || !ptRatePerSection) return null;
   const lines = [
-    `Sections: ${ptSections}`,
+    `Sessions: ${ptSections}`,
     `Duration: ${ptDurationMonths} ${ptDurationMonths === 1 ? 'Month' : 'Months'}`,
-    `Rate per Section: ${ptMoney(ptRatePerSection)}`,
+    `Rate per Session: ${ptMoney(ptRatePerSection)}`,
   ];
   if (amount !== undefined && amount !== null) {
     lines.push(`Total: ${ptMoney(amount)}`);

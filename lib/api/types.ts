@@ -184,6 +184,8 @@ export type GymSettings = {
   memberIdDigits: number;
   memberIdStartNumber: number;
   memberIdYearMode: MemberIdYearMode;
+  ptEnabled: boolean;
+  ptRatePerSession: Money;
   logoSha256: string | null;
   logoAssetId: string | null;
   logoUrl: string | null;
@@ -358,14 +360,15 @@ export interface CatalogueItem {
 }
 
 export interface ReceiptLineInput {
+  itemType?: 'PERSONAL_TRAINING';
   catalogueItemId?: string | null;
   customName?: string;
   quantity: number;
-  /** Rejected on server for catalogue items; required (> 0) for manual custom items. */
+  /** Rejected on server for catalogue items and PT; required (> 0) for manual custom items. */
   unitPrice?: Money;
-  /** Required when the selected item is Personal Training (VARIABLE-priced plan). */
+  /** Required when itemType is PERSONAL_TRAINING (1-100 sessions). */
   ptSections?: number;
-  /** Required when the selected item is Personal Training (1-12 months). */
+  /** Required when itemType is PERSONAL_TRAINING (1-12 months, informational only). */
   ptDurationMonths?: number;
 }
 
@@ -402,6 +405,7 @@ interface Totals {
 
 /** A receipt line's server-calculated values. */
 interface LineValues {
+  itemType?: 'PERSONAL_TRAINING';
   catalogueItemId: string | null;
   name: string;
   sacCode: string | null;

@@ -161,7 +161,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext value={value}>
       {children}
       <div
-        className="pointer-events-none fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex flex-col gap-2 sm:inset-x-auto sm:top-4 sm:right-4 sm:w-full sm:max-w-sm print:hidden"
+        className="pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] z-50 flex flex-col gap-2 sm:top-[max(1rem,env(safe-area-inset-top))] sm:right-[max(1rem,env(safe-area-inset-right))] sm:left-auto sm:w-full sm:max-w-sm print:hidden"
         aria-label="Notifications"
       >
         {items.map((item) => {

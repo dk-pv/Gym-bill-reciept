@@ -93,6 +93,7 @@ function BusinessDetailsFormInner({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
@@ -183,10 +184,10 @@ function BusinessDetailsFormInner({
       {error && <p className="alert sm:col-span-2" role="alert">{error}</p>}
       {notice && <p className="text-sm text-emerald-800 sm:col-span-2" role="status">{notice}</p>}
 
-      <div className="flex justify-end gap-2 sm:col-span-2">
+      <div className="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
         <button
           type="button"
-          className="btn"
+          className="btn w-full sm:w-auto"
           disabled={busy}
           onClick={() => {
             setForm(settingsToInput(settings));
@@ -196,7 +197,7 @@ function BusinessDetailsFormInner({
         >
           Cancel
         </button>
-        <button type="submit" className="btn-primary" disabled={busy}>
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
           <Icon name="save" />
           {busy ? 'Saving…' : 'Save details'}
         </button>
@@ -236,6 +237,7 @@ function ReceiptDesignFormInner({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
@@ -282,10 +284,10 @@ function ReceiptDesignFormInner({
         {error && <p className="alert sm:col-span-2" role="alert">{error}</p>}
         {notice && <p className="text-sm text-emerald-800 sm:col-span-2" role="status">{notice}</p>}
 
-        <div className="flex justify-end gap-2 sm:col-span-2">
+        <div className="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
           <button
             type="button"
-            className="btn"
+            className="btn w-full sm:w-auto"
             disabled={busy}
             onClick={() => {
               setForm(settingsToInput(settings));
@@ -295,14 +297,14 @@ function ReceiptDesignFormInner({
           >
             Cancel
           </button>
-          <button type="submit" className="btn-primary" disabled={busy}>
+          <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
             <Icon name="save" />
             {busy ? 'Saving…' : 'Save design'}
           </button>
         </div>
       </form>
 
-      <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 xl:grid-cols-3">
         <AssetSlot kind="LOGO" label="Business logo" currentUrl={settings.logoUrl} onUpdated={onSaved} />
         <AssetSlot kind="HEADER_IMAGE" label="Header image" currentUrl={settings.headerImageUrl} onUpdated={onSaved} />
         <AssetSlot kind="RECEIPT_ASSET" label="Footer asset" currentUrl={settings.receiptAssetUrl} onUpdated={onSaved} />
@@ -349,7 +351,7 @@ function AssetSlot({
   }
 
   async function saveUpload() {
-    if (!staged) return;
+    if (!staged || busy) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -470,6 +472,7 @@ export function CatalogueManager({
   }
 
   async function saveItem() {
+    if (busy) return;
     if (!name.trim()) {
       return setError('Name is required.');
     }
@@ -516,6 +519,7 @@ export function CatalogueManager({
   }
 
   async function toggleActive(item: CatalogueItem) {
+    if (busy) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -539,7 +543,7 @@ export function CatalogueManager({
   return (
     <div className="space-y-4">
       <div
-        className="grid gap-3 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/70 p-3 sm:grid-cols-12"
+        className="grid grid-cols-1 gap-3 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/70 p-3 sm:grid-cols-2"
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
@@ -547,13 +551,13 @@ export function CatalogueManager({
           }
         }}
       >
-        <div className="sm:col-span-5">
+        <div className="sm:col-span-2">
           <label className="label" htmlFor="cat-name">
             {editing ? 'Edit name' : productsOnly ? 'New product name' : 'New item name'}
           </label>
           <input id="cat-name" className="input" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
         </div>
-        <div className="sm:col-span-3">
+        <div>
           <label className="label" htmlFor="cat-price">Price (₹)</label>
           <NumericInput
             id="cat-price"
@@ -566,8 +570,8 @@ export function CatalogueManager({
           />
         </div>
         {gstEnabled && (
-          <>
-            <div className="sm:col-span-2">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
               <label className="label" htmlFor="cat-gst">GST %</label>
               <NumericInput
                 id="cat-gst"
@@ -580,24 +584,24 @@ export function CatalogueManager({
                 }}
               />
             </div>
-            <div className="sm:col-span-2">
+            <div>
               <label className="label" htmlFor="cat-sac">SAC</label>
               <input id="cat-sac" className="input" maxLength={8} value={sacCode} onChange={(e) => setSacCode(e.target.value)} />
             </div>
-          </>
+          </div>
         )}
-        <div className="flex items-end gap-2 sm:col-span-4">
-          <button type="button" className="btn-primary" disabled={busy} onClick={() => void saveItem()}>
-            <Icon name={editing ? 'save' : 'plus'} />
-            {editing ? 'Update' : productsOnly ? 'Add product' : 'Add item'}
-          </button>
+        <div className={`flex flex-col-reverse gap-2 sm:flex-row sm:items-end sm:justify-end ${gstEnabled ? 'sm:col-span-2' : ''}`}>
           {editing && (
-            <button type="button" className="btn" disabled={busy} onClick={startNew}>
+            <button type="button" className="btn w-full sm:w-auto" disabled={busy} onClick={startNew}>
               Cancel
             </button>
           )}
+          <button type="button" className="btn-primary w-full sm:w-auto" disabled={busy} onClick={() => void saveItem()}>
+            <Icon name={editing ? 'save' : 'plus'} />
+            {editing ? 'Update' : productsOnly ? 'Add product' : 'Add item'}
+          </button>
         </div>
-        {error && <p className="alert sm:col-span-12" role="alert">{error}</p>}
+        {error && <p className="alert sm:col-span-2" role="alert">{error}</p>}
       </div>
 
       <div className="relative">

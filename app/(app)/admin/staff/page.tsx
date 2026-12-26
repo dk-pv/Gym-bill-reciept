@@ -256,27 +256,27 @@ export default function StaffManagementPage() {
                     </dd>
                   </div>
                 </dl>
-                <div className="flex flex-wrap gap-1.5 border-t border-[#EEE9DC] pt-2">
-                  <Link href={`/admin/staff/${s.id}`} className="btn min-h-9 flex-1 text-xs">
+                <div className="grid grid-cols-2 gap-2 border-t border-[#EEE9DC] pt-2">
+                  <Link href={`/admin/staff/${s.id}`} className="btn min-h-9 w-full text-xs">
                     View
                   </Link>
                   <button
                     type="button"
-                    className="btn min-h-9 flex-1 text-xs"
+                    className="btn min-h-9 w-full text-xs"
                     onClick={() => setEditing(s)}
                   >
                     Edit
                   </button>
                   <button
                     type="button"
-                    className="btn min-h-9 flex-1 text-xs"
+                    className="btn min-h-9 w-full text-xs"
                     onClick={() => setResetTarget(s)}
                   >
                     Reset Password
                   </button>
                   <button
                     type="button"
-                    className={`btn min-h-9 flex-1 text-xs ${
+                    className={`btn min-h-9 w-full text-xs ${
                       s.active ? 'text-red-700' : 'text-emerald-800'
                     }`}
                     onClick={() => void toggleStatus(s)}
@@ -370,6 +370,7 @@ function StaffFormModal({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError(undefined);
     const trimmedName = fullName.trim();
     const normalizedEmail = email.trim().toLowerCase();
@@ -581,6 +582,7 @@ function ResetPasswordModal({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError(undefined);
     if (!STRONG_PASSWORD_PATTERN.test(password)) {
       return setError(STRONG_PASSWORD_MESSAGE);

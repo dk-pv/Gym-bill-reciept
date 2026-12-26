@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast-provider';
@@ -27,6 +27,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (!authLoading && user) {
@@ -36,6 +37,7 @@ export default function LoginPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (submittingRef.current || busy) return;
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail) return setError('Email address is required.');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
@@ -43,6 +45,7 @@ export default function LoginPage() {
     }
     if (!password) return setError('Password is required.');
 
+    submittingRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -62,7 +65,7 @@ export default function LoginPage() {
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 429) {
-          setError('Too many login attempts. Please wait a minute and try again.');
+          setError('Too many login attempts. Please wait and try again.');
         } else if (err.status === 0 || err.status === 503 || err.status >= 500) {
           setError('Unable to connect. Please try again.');
         } else {
@@ -72,12 +75,13 @@ export default function LoginPage() {
         setError('Unable to connect. Please try again.');
       }
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <div className="flex min-h-dvh w-full flex-col items-center justify-center bg-[#F1F0E9] px-4 py-8">
+    <div className="flex min-h-dvh w-full flex-col items-center justify-center bg-[#F1F0E9] pt-[max(2rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(2rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))]">
       <div className="w-full max-w-[24rem] space-y-6">
         <div className="flex flex-col items-center text-center">
           <div className="grid size-14 place-items-center rounded-2xl bg-[#51463F] text-lg font-bold tracking-widest text-[#F1F0E9] shadow-sm">

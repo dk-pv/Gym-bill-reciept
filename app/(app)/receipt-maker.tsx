@@ -63,6 +63,7 @@ const money = (s: string) => (MONEY.test(s) ? s : undefined);
 
 interface FormLine {
   lineKey: string;
+  itemType?: 'PERSONAL_TRAINING';
   catalogueItemId?: string;
   customName?: string;
   customAmountText?: string;
@@ -107,6 +108,7 @@ const EMPTY: Form = {
   reason: '',
 };
 
+const PT_LINE_KEY = 'pt';
 const PT_MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
 const isPersonalTraining = (name: string) => name.toLowerCase().includes('personal training');
 
@@ -115,14 +117,30 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
   const variableCatIds = new Set(plans.filter((p) => p.pricingType === 'VARIABLE').map((p) => p.catalogueItemId));
   const primaryPlanId =
     r.membershipPlanId && fixedPlanIds.has(r.membershipPlanId) ? r.membershipPlanId : '';
+  const walkIn = r.memberName === 'Walk-in' || r.memberName === 'Walk-in Customer' || r.memberName === '-';
   return {
     ...EMPTY,
     memberId: r.memberId ?? '',
     memberCode: r.memberCode ?? '',
-    memberName: r.memberName === 'Walk-in' || r.memberName === '-' ? '' : r.memberName,
+    memberName: walkIn ? '' : r.memberName,
     memberPhone: r.memberPhone ?? '',
     membershipPlanId: primaryPlanId,
     lines: r.items.map((i) => {
+      const isPtLine =
+        Boolean(i.ptSections) ||
+        (i.catalogueItemId ? variableCatIds.has(i.catalogueItemId) : false) ||
+        (!i.catalogueItemId && i.name.trim().toLowerCase() === 'personal training');
+      if (isPtLine) {
+        const sessions = i.ptSections ?? 1;
+        return {
+          lineKey: PT_LINE_KEY,
+          itemType: 'PERSONAL_TRAINING' as const,
+          quantity: 1,
+          ptSections: sessions,
+          ptSectionsText: String(sessions),
+          ptDurationMonths: i.ptDurationMonths ?? 1,
+        };
+      }
       if (!i.catalogueItemId) {
         return {
           lineKey: `custom:${i.id}`,
@@ -132,26 +150,17 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
           quantityText: String(i.quantity),
         };
       }
-      const isVar = variableCatIds.has(i.catalogueItemId) || isPersonalTraining(i.name);
       const isFixedPlan = plans.some(
         (p) => p.pricingType === 'FIXED' && p.catalogueItemId === i.catalogueItemId,
       );
-      return isVar
-        ? {
-            lineKey: i.catalogueItemId,
-            catalogueItemId: i.catalogueItemId,
-            quantity: 1,
-            ptSections: i.ptSections ?? 1,
-            ptDurationMonths: i.ptDurationMonths ?? 1,
-          }
-        : {
-            lineKey: isFixedPlan ? `plan:${i.id}` : i.catalogueItemId,
-            catalogueItemId: i.catalogueItemId,
-            quantity: i.quantity,
-            quantityText: String(i.quantity),
-          };
+      return {
+        lineKey: isFixedPlan ? `plan:${i.id}` : i.catalogueItemId,
+        catalogueItemId: i.catalogueItemId,
+        quantity: i.quantity,
+        quantityText: String(i.quantity),
+      };
     }),
-    discount: r.discount === '0' ? '' : r.discount,
+    discount: Number(r.discount) === 0 ? '' : r.discount,
     paymentMethod: r.paymentMethod === 'BANK_TRANSFER' ? 'CASH' : r.paymentMethod,
     amountReceived: r.paymentMethod === 'CASH' ? r.amountReceived : '',
     cardType: r.cardType ?? '',
@@ -262,7 +271,8 @@ export default function ReceiptMaker() {
     admin && memberIdParam && !reissueId ? `prefill-member:${memberIdParam}` : '',
   );
 
-  const error = catalogue.error ?? plans.error ?? settings.error ?? original.error;
+  const error =
+    catalogue.error ?? plans.error ?? settings.error ?? original.error ?? prefillMember.error;
   if (error) {
     return (
       <div className="alert space-y-2" role="alert">
@@ -270,7 +280,9 @@ export default function ReceiptMaker() {
         <button
           type="button"
           className="btn"
-          onClick={() => [catalogue, plans, settings, original].forEach((r) => r.reload())}
+          onClick={() =>
+            [catalogue, plans, settings, original, prefillMember].forEach((r) => r.reload())
+          }
         >
           Try again
         </button>
@@ -337,11 +349,12 @@ function Editor({
 
   const byId = new Map(catalogue.map((i) => [i.id, i]));
   const fixedPlans = plans.filter((p) => p.pricingType === 'FIXED');
-  const variablePlans = plans.filter((p) => p.pricingType === 'VARIABLE');
   const allPlanCatIds = new Set(plans.map((p) => p.catalogueItemId));
   const standaloneProducts = catalogue.filter(
     (i) => !i.membershipPlan && !isLegacyMembershipCatalogueItem(i.name),
   );
+  const ptAvailable = settings.ptEnabled && Number(settings.ptRatePerSession) > 0;
+  const ptRate = settings.ptRatePerSession;
 
   const initial = original
     ? fromReceipt(original, plans)
@@ -357,6 +370,7 @@ function Editor({
   const [error, setError] = useState<string>();
   const [view, setView] = useState<'edit' | 'preview'>('edit');
   const attempt = useRef<{ payload: string; key: string } | null>(null);
+  const submittingRef = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [draftIssuedAt] = useState(() => new Date().toISOString());
@@ -388,20 +402,22 @@ function Editor({
     const plan = fixedPlanByCatId.get(l.catalogueItemId);
     return plan ? [{ line: l, plan }] : [];
   });
-  const selectedVariablePlans = variablePlans.filter((vp) =>
-    form.lines.some((l) => l.catalogueItemId === vp.catalogueItemId),
-  );
+  const ptLine = form.lines.find((l) => l.itemType === 'PERSONAL_TRAINING') ?? null;
+  const isPtOnly =
+    form.lines.length > 0 && form.lines.every((l) => l.itemType === 'PERSONAL_TRAINING');
   const productLines = form.lines.filter(
-    (l) => !!l.catalogueItemId && !allPlanCatIds.has(l.catalogueItemId),
+    (l) => l.itemType !== 'PERSONAL_TRAINING' && !!l.catalogueItemId && !allPlanCatIds.has(l.catalogueItemId),
   );
   const extraLegacyPlanLines = form.lines.filter(
     (l) =>
+      l.itemType !== 'PERSONAL_TRAINING' &&
       !!l.catalogueItemId &&
       allPlanCatIds.has(l.catalogueItemId) &&
-      !fixedPlanByCatId.has(l.catalogueItemId) &&
-      !variablePlans.some((vp) => vp.catalogueItemId === l.catalogueItemId),
+      !fixedPlanByCatId.has(l.catalogueItemId),
   );
-  const customLines = form.lines.filter((l) => !l.catalogueItemId);
+  const customLines = form.lines.filter(
+    (l) => l.itemType !== 'PERSONAL_TRAINING' && !l.catalogueItemId,
+  );
   const shownProductLines = [...extraLegacyPlanLines, ...productLines, ...customLines];
 
   const fixedPlanCounts = new Map<string, number>();
@@ -410,17 +426,35 @@ function Editor({
   }
   const derivedMembershipType = [
     ...[...fixedPlanCounts.entries()].map(([name, count]) => (count > 1 ? `${name} (${count})` : name)),
-    ...selectedVariablePlans.map((vp) => vp.name),
+    ...(ptLine ? ['Personal Training'] : []),
   ]
     .join(', ')
     .slice(0, 60);
   const derivedMembershipPlanId = selectedFixedPlanLines[0]?.plan.id ?? '';
 
-  // Validate configured rate, sections, and 1-12 month duration for Personal Training / variable services.
-  const variableErrorsByCatId = new Map<string, string>();
+  // Validate configured rate, sessions (1-100), and informational duration (1-12 months) for Personal Training.
+  let ptError: string | undefined;
   const quantityErrorsByKey = new Map<string, string>();
   const customErrorsByKey = new Map<string, { name?: string; amount?: string }>();
   for (const l of form.lines) {
+    if (l.itemType === 'PERSONAL_TRAINING') {
+      if (!settings.ptEnabled) {
+        ptError = 'Personal Training is currently disabled.';
+      } else if (Number(ptRate) <= 0) {
+        ptError = 'Personal Training rate is not configured.';
+      } else {
+        const secCheck = validateIntegerInput(
+          l.ptSectionsText ?? String(l.ptSections ?? 1),
+          { label: 'Number of sessions', min: 1, max: 100 },
+        );
+        if (secCheck.error) {
+          ptError = secCheck.error;
+        } else if (!l.ptDurationMonths || l.ptDurationMonths < 1 || l.ptDurationMonths > 12) {
+          ptError = 'Select duration (1–12 months).';
+        }
+      }
+      continue;
+    }
     if (!l.catalogueItemId) {
       const nameErr = !l.customName?.trim() ? 'Enter an item description.' : undefined;
       const amtCheck = validateDecimalInput(l.customAmountText ?? '', {
@@ -439,42 +473,27 @@ function Editor({
       }
       continue;
     }
-    const item = byId.get(l.catalogueItemId);
-    if (item?.membershipPlan?.pricingType === 'VARIABLE') {
-      if (Number(item.price) <= 0) {
-        variableErrorsByCatId.set(
-          l.catalogueItemId,
-          isPersonalTraining(item.name)
-            ? 'Personal Training rate is not configured.'
-            : `${item.name} rate is not configured.`,
-        );
-      } else {
-        const secCheck = validateIntegerInput(
-          l.ptSectionsText ?? String(l.ptSections ?? 1),
-          { label: 'Number of sections', min: 1, max: 100 },
-        );
-        if (secCheck.error) {
-          variableErrorsByCatId.set(l.catalogueItemId, secCheck.error);
-        } else if (!l.ptDurationMonths || l.ptDurationMonths < 1 || l.ptDurationMonths > 12) {
-          variableErrorsByCatId.set(l.catalogueItemId, 'Select duration (1–12 months).');
-        }
-      }
-    } else {
-      const qtyCheck = validateIntegerInput(
-        l.quantityText ?? String(l.quantity),
-        { label: 'Quantity', min: 1, max: 1000 },
-      );
-      if (qtyCheck.error) {
-        quantityErrorsByKey.set(l.lineKey, qtyCheck.error);
-      }
+    const qtyCheck = validateIntegerInput(
+      l.quantityText ?? String(l.quantity),
+      { label: 'Quantity', min: 1, max: 1000 },
+    );
+    if (qtyCheck.error) {
+      quantityErrorsByKey.set(l.lineKey, qtyCheck.error);
     }
   }
-  const firstVariableError = variableErrorsByCatId.values().next().value;
   const firstCustomEntry = customErrorsByKey.values().next().value;
   const firstCustomError = firstCustomEntry?.name ?? firstCustomEntry?.amount;
   const firstQuantityError = quantityErrorsByKey.values().next().value;
 
   const quoteItems: ReceiptLineInput[] = form.lines.map((l) => {
+    if (l.itemType === 'PERSONAL_TRAINING') {
+      return {
+        itemType: 'PERSONAL_TRAINING',
+        quantity: 1,
+        ptSections: l.ptSections ?? 1,
+        ptDurationMonths: l.ptDurationMonths ?? 1,
+      };
+    }
     if (!l.catalogueItemId) {
       return {
         customName: l.customName?.trim() ?? '',
@@ -482,18 +501,7 @@ function Editor({
         quantity: l.quantity,
       };
     }
-    const item = byId.get(l.catalogueItemId);
-    const isVariable =
-      item?.membershipPlan?.pricingType === 'VARIABLE' ||
-      (item ? isPersonalTraining(item.name) : false);
-    return isVariable
-      ? {
-          catalogueItemId: l.catalogueItemId,
-          quantity: 1,
-          ptSections: l.ptSections ?? 1,
-          ptDurationMonths: l.ptDurationMonths ?? 1,
-        }
-      : { catalogueItemId: l.catalogueItemId, quantity: l.quantity };
+    return { catalogueItemId: l.catalogueItemId, quantity: l.quantity };
   });
 
   // Preview consecutive membership schedule from the member's latest active/upcoming expiry (or today IST).
@@ -551,7 +559,7 @@ function Editor({
     amountReceived: cash ? money(form.amountReceived) : undefined,
   };
   const quoteKey =
-    form.lines.length && !firstVariableError && !firstCustomError && !firstQuantityError
+    form.lines.length && !ptError && !firstCustomError && !firstQuantityError
       ? JSON.stringify(quoteInput)
       : '';
   const debounced = useDebounced(quoteKey, 200);
@@ -578,14 +586,20 @@ function Editor({
   const itemsError = quote.error && !discountError ? quote.error : undefined;
 
   const pricesChanged = !!shown?.lines.some((l) => {
+    if (l.itemType === 'PERSONAL_TRAINING') {
+      return Number(ptRate) !== Number(l.ptRatePerSection ?? 0);
+    }
     if (!l.catalogueItemId) return false;
     const item = byId.get(l.catalogueItemId);
     if (!item || item.membershipPlan?.pricingType === 'VARIABLE') return false;
     return Number(item.price) !== Number(l.unitPrice);
   });
   useEffect(() => {
-    if (pricesChanged) onPricesChanged();
-  }, [pricesChanged, onPricesChanged]);
+    if (pricesChanged) {
+      onPricesChanged();
+      onSettingsChanged();
+    }
+  }, [pricesChanged, onPricesChanged, onSettingsChanged]);
 
   useEffect(() => {
     const formEl = formRef.current!;
@@ -599,12 +613,15 @@ function Editor({
 
   useEffect(() => {
     const aside = asideRef.current!;
-    const headerOffset = admin ? 116 : 76;
+    const header = document.querySelector('header');
     const place = () => {
+      const headerHeight = header?.getBoundingClientRect().height ?? (admin ? 104 : 60);
+      const headerOffset = Math.ceil(headerHeight) + 12;
       aside.style.top = `${Math.min(headerOffset, window.innerHeight - aside.offsetHeight - 16)}px`;
     };
     const resized = new ResizeObserver(place);
     resized.observe(aside);
+    if (header) resized.observe(header);
     window.addEventListener('resize', place);
     place();
     return () => {
@@ -665,24 +682,26 @@ function Editor({
     setError(undefined);
   }
 
-  function toggleVariablePlan(plan: MembershipPlan) {
+  function togglePersonalTraining() {
     setForm((f) => {
-      const exists = f.lines.some((l) => l.catalogueItemId === plan.catalogueItemId);
+      const exists = f.lines.some((l) => l.itemType === 'PERSONAL_TRAINING');
       if (exists) {
         return {
           ...f,
-          lines: f.lines.filter((l) => l.catalogueItemId !== plan.catalogueItemId),
+          lines: f.lines.filter((l) => l.itemType !== 'PERSONAL_TRAINING'),
         };
       }
+      if (!ptAvailable) return f;
       return {
         ...f,
         lines: [
           ...f.lines,
           {
-            lineKey: plan.catalogueItemId,
-            catalogueItemId: plan.catalogueItemId,
+            lineKey: PT_LINE_KEY,
+            itemType: 'PERSONAL_TRAINING',
             quantity: 1,
             ptSections: 1,
+            ptSectionsText: '1',
             ptDurationMonths: 1,
           },
         ],
@@ -757,10 +776,15 @@ function Editor({
 
   async function review(e: React.FormEvent) {
     e.preventDefault();
-    if (busy || saved) return;
+    if (submittingRef.current || busy || saved) return;
     setError(undefined);
 
-    if (!form.memberId) {
+    if (original && form.reason.trim().length < 3) {
+      flushSync(() => setView('edit'));
+      setError('Enter a correction reason (at least 3 characters).');
+      return;
+    }
+    if (!form.memberId && !isPtOnly) {
       flushSync(() => setView('edit'));
       setError('Please select a member before creating a receipt.');
       return;
@@ -771,10 +795,10 @@ function Editor({
       setError('Please add at least one plan or product to the receipt.');
       return;
     }
-    if (firstVariableError) {
+    if (ptError) {
       setServicesOpen(true);
       flushSync(() => setView('edit'));
-      setError(firstVariableError);
+      setError(ptError);
       return;
     }
     if (firstCustomError) {
@@ -816,6 +840,7 @@ function Editor({
       return;
     }
 
+    submittingRef.current = true;
     setBusy(true);
     try {
       const q = await api.quote(quoteInput);
@@ -838,12 +863,13 @@ function Editor({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }
 
   async function save() {
-    if (!confirm || busy || saved) return;
+    if (!confirm || submittingRef.current || busy || saved) return;
     const paymentFields =
       form.paymentMethod === 'CARD'
         ? { cardType: form.cardType as CardType, cardLastFour: form.cardLastFour }
@@ -851,12 +877,19 @@ function Editor({
           ? { upiId: form.upiId.trim() }
           : {};
     const input: ReceiptInput = {
-      memberId: optional(form.memberId),
-      membershipPlanId: optional(derivedMembershipPlanId),
-      memberName: optional(form.memberName),
-      memberCode: optional(form.memberCode),
-      membershipType: optional(derivedMembershipType),
-      memberPhone: optional(form.memberPhone),
+      ...(isPtOnly && !form.memberId
+        ? {
+            memberPhone: optional(form.memberPhone),
+            membershipType: 'Personal Training',
+          }
+        : {
+            memberId: optional(form.memberId),
+            membershipPlanId: optional(derivedMembershipPlanId),
+            memberName: optional(form.memberName),
+            memberCode: optional(form.memberCode),
+            membershipType: optional(derivedMembershipType),
+            memberPhone: optional(form.memberPhone),
+          }),
       notes: original?.notes ?? undefined,
       ...quoteInput,
       paymentMethod: form.paymentMethod,
@@ -867,6 +900,7 @@ function Editor({
     const payload = JSON.stringify([input, original?.id, form.reason]);
     if (attempt.current?.payload !== payload) attempt.current = { payload, key: crypto.randomUUID() };
 
+    submittingRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -897,6 +931,7 @@ function Editor({
         toast.error(msg);
       }
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }
@@ -908,14 +943,15 @@ function Editor({
     status: 'ISSUED',
     issuedAt: draftIssuedAt,
     memberId: optional(form.memberId) ?? null,
-    membershipPlanId: optional(derivedMembershipPlanId) ?? null,
+    membershipPlanId: isPtOnly ? null : optional(derivedMembershipPlanId) ?? null,
     paperWidthMm: settings.paperWidthMm ?? 100,
-    memberName: form.memberName.trim() || '-',
-    memberCode: optional(form.memberCode) ?? null,
+    memberName:
+      isPtOnly && !form.memberId ? 'Walk-in Customer' : form.memberName.trim() || '-',
+    memberCode: isPtOnly && !form.memberId ? null : optional(form.memberCode) ?? null,
     memberPhone: optional(form.memberPhone) ?? null,
     membershipType: optional(derivedMembershipType) ?? null,
-    membershipStart: derivedValidity?.start ?? null,
-    membershipEnd: derivedValidity?.end ?? null,
+    membershipStart: isPtOnly ? null : derivedValidity?.start ?? null,
+    membershipEnd: isPtOnly ? null : derivedValidity?.end ?? null,
     subtotal: shown?.subtotal ?? '0',
     discount: shown?.discount ?? '0',
     taxableAmount: shown?.taxableAmount ?? '0',
@@ -958,8 +994,27 @@ function Editor({
         setView('edit');
       }
     };
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const prevHtml = document.documentElement.style.overflow;
+    const prevBody = document.body.style.overflow;
+    const syncScrollLock = () => {
+      if (mq.matches) {
+        document.documentElement.style.overflow = 'hidden';
+        document.body.style.overflow = 'hidden';
+      } else {
+        document.documentElement.style.overflow = prevHtml;
+        document.body.style.overflow = prevBody;
+      }
+    };
+    syncScrollLock();
+    mq.addEventListener('change', syncScrollLock);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      mq.removeEventListener('change', syncScrollLock);
+      window.removeEventListener('keydown', onKeyDown);
+      document.documentElement.style.overflow = prevHtml;
+      document.body.style.overflow = prevBody;
+    };
   }, [view]);
 
   const show = (v: typeof view) => {
@@ -972,7 +1027,7 @@ function Editor({
   const resetButton = (
     <button
       type="button"
-      className="btn min-h-10 shrink-0 whitespace-nowrap px-3 py-1.5 text-[11px] sm:text-xs lg:min-h-9 lg:px-2.5 lg:text-xs"
+      className="btn min-h-10 shrink-0 whitespace-nowrap px-3 py-1.5 text-[11px] sm:text-xs xl:min-h-9 xl:px-2.5 xl:text-xs"
       disabled={busy}
       onClick={reset}
     >
@@ -984,7 +1039,7 @@ function Editor({
   const saveButton = (
     <button
       form="receipt-form"
-      className="btn-primary min-h-10 min-w-0 flex-1 whitespace-nowrap px-3 py-1.5 text-[11px] font-semibold sm:text-xs lg:min-h-9 lg:flex-none lg:shrink-0 lg:px-2.5 lg:text-xs"
+      className="btn-primary min-h-10 min-w-0 flex-1 whitespace-nowrap px-3 py-1.5 text-[11px] font-semibold sm:text-xs xl:min-h-9 xl:flex-none xl:shrink-0 xl:px-2.5 xl:text-xs"
       disabled={!canSubmitSave}
     >
       <Icon name="save" className="size-3.5 shrink-0" />
@@ -1025,12 +1080,12 @@ function Editor({
                 className="rounded-lg border border-[#C9BD96] bg-white/80 px-2.5 py-2 text-xs text-[#302B27]"
               >
                 <p className="font-semibold uppercase">{item.name}</p>
-                <p>Sections: {item.ptSections}</p>
+                <p>Sessions: {item.ptSections}</p>
                 <p>
                   Duration: {item.ptDurationMonths}{' '}
                   {item.ptDurationMonths === 1 ? 'Month' : 'Months'}
                 </p>
-                <p>Rate per Section: {ptMoney(item.ptRatePerSection!)}</p>
+                <p>Rate per Session: {ptMoney(item.ptRatePerSection!)}</p>
                 <p className="font-semibold">Total: {ptMoney(item.amount)}</p>
               </div>
             ))}
@@ -1044,7 +1099,7 @@ function Editor({
 
       <section
         aria-label="Receipt Preview"
-        className="preview-stage overflow-x-auto rounded-2xl border border-[#DDD6C5] bg-stage px-3 py-4 sm:px-6 sm:py-6"
+        className="preview-stage overflow-x-auto rounded-2xl border border-[#DDD6C5] bg-stage px-2.5 py-4 sm:px-6 sm:py-6"
       >
         {saved && (
           <p className="mb-4 flex items-center justify-center gap-2 text-center text-xs font-medium text-[#51463F]">
@@ -1064,13 +1119,15 @@ function Editor({
 
   const clientSummary = selectedMember
     ? `${selectedMember.memberCode} · ${selectedMember.name}`
-    : form.memberName.trim() || '-';
+    : isPtOnly
+      ? 'Walk-in Customer'
+      : form.memberName.trim() || '-';
 
   const serviceCount =
     selectedFixedPlanLines.reduce((sum, { line }) => sum + Math.max(1, line.quantity || 1), 0) +
-    selectedVariablePlans.length;
-  const servicesSummary = firstVariableError
-    ? firstVariableError
+    (ptLine ? 1 : 0);
+  const servicesSummary = ptError
+    ? ptError
     : derivedMembershipType
       ? `${derivedMembershipType}`
       : 'None selected';
@@ -1080,7 +1137,7 @@ function Editor({
     : 'None added';
 
   return (
-    <div className="grid items-start gap-6 pb-28 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:gap-6 lg:pb-0">
+    <div className="grid items-start gap-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:gap-6 lg:pb-0">
       <div className="min-w-0 space-y-3">
         <form ref={formRef} id="receipt-form" onSubmit={review} className="space-y-3" noValidate>
           {original && !saved && (
@@ -1118,7 +1175,7 @@ function Editor({
               open={servicesOpen}
               onToggle={setServicesOpen}
             >
-              {fixedPlans.length === 0 && variablePlans.length === 0 ? (
+              {fixedPlans.length === 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/60 px-3 py-2.5 text-sm text-[#6E654E] sm:col-span-2">
                   <span>No membership plans yet.</span>
                   {admin && (
@@ -1204,17 +1261,19 @@ function Editor({
                             )}
                           </p>
                         </div>
-                        <span className="min-w-20 text-right text-sm font-semibold tabular-nums text-[#302B27]">
-                          {qLine ? inr(qLine.amount) : '…'}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn min-h-8 px-2 py-1 text-xs text-red-700"
-                          aria-label={`Remove ${plan.name}`}
-                          onClick={() => removeFixedPlanLine(line.lineKey)}
-                        >
-                          <Icon name="remove" className="size-3.5" />
-                        </button>
+                        <div className="ml-auto flex shrink-0 items-center gap-2">
+                          <span className="min-w-16 text-right text-sm font-semibold tabular-nums text-[#302B27]">
+                            {qLine ? inr(qLine.amount) : '…'}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn min-h-9 px-2 py-1 text-xs text-red-700"
+                            aria-label={`Remove ${plan.name}`}
+                            onClick={() => removeFixedPlanLine(line.lineKey)}
+                          >
+                            <Icon name="remove" className="size-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -1225,161 +1284,178 @@ function Editor({
                   )}
                 </div>
               )}
-
-              {variablePlans.length > 0 && (
-                <div className="space-y-2.5 border-t border-[#EEE9DC] pt-3 sm:col-span-2">
-                  {variablePlans.map((vp) => {
-                    const line = form.lines.find((l) => l.catalogueItemId === vp.catalogueItemId);
-                    const feeErr = line ? variableErrorsByCatId.get(vp.catalogueItemId) : undefined;
-                    const lineAmount = line && fresh ? quotedLine(vp.catalogueItemId)?.amount : undefined;
-                    return (
-                      <div
-                        key={vp.id}
-                        className={`rounded-lg border px-3 py-2.5 ${
-                          line ? 'border-[#C9BD96] bg-[#E2DCC7]/35' : 'border-[#DDD6C5] bg-white'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#302B27]">
-                            <input
-                              type="checkbox"
-                              checked={!!line}
-                              onChange={() => toggleVariablePlan(vp)}
-                            />
-                            <span>{vp.name}</span>
-                          </label>
-                          {line && (
-                            <span className="text-sm font-semibold tabular-nums text-[#302B27]">
-                              {lineAmount ? inr(lineAmount) : '…'}
-                            </span>
-                          )}
-                        </div>
-                        {line && (
-                          <div className="mt-2.5 space-y-2.5">
-                            {Number(vp.price) > 0 ? (
-                              <>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                  <div>
-                                    <label className="label" htmlFor={`pt-sections-${vp.id}`}>
-                                      Number of Sections
-                                    </label>
-                                    <SectionCount
-                                      id={`pt-sections-${vp.id}`}
-                                      textValue={line.ptSectionsText ?? String(line.ptSections ?? 1)}
-                                      numericValue={line.ptSections ?? 1}
-                                      error={feeErr && Number(vp.price) > 0 ? feeErr : undefined}
-                                      onTextChange={(ptSectionsText) => {
-                                        const parsed = validateIntegerInput(ptSectionsText, {
-                                          label: 'Number of sections',
-                                          min: 1,
-                                          max: 100,
-                                        });
-                                        setLines((ls) =>
-                                          ls.map((l) =>
-                                            l.catalogueItemId === vp.catalogueItemId
-                                              ? {
-                                                  ...l,
-                                                  quantity: 1,
-                                                  ptSectionsText,
-                                                  ...(parsed.value !== undefined
-                                                    ? { ptSections: parsed.value }
-                                                    : {}),
-                                                }
-                                              : l,
-                                          ),
-                                        );
-                                        setError(undefined);
-                                      }}
-                                      onStep={(ptSections) => {
-                                        setLines((ls) =>
-                                          ls.map((l) =>
-                                            l.catalogueItemId === vp.catalogueItemId
-                                              ? {
-                                                  ...l,
-                                                  quantity: 1,
-                                                  ptSections,
-                                                  ptSectionsText: String(ptSections),
-                                                }
-                                              : l,
-                                          ),
-                                        );
-                                        setError(undefined);
-                                      }}
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="label" htmlFor={`pt-months-${vp.id}`}>
-                                      Duration
-                                    </label>
-                                    <select
-                                      id={`pt-months-${vp.id}`}
-                                      className="input"
-                                      value={line.ptDurationMonths ?? 1}
-                                      onChange={(e) => {
-                                        const ptDurationMonths = Number(e.target.value);
-                                        setLines((ls) =>
-                                          ls.map((l) =>
-                                            l.catalogueItemId === vp.catalogueItemId
-                                              ? { ...l, quantity: 1, ptDurationMonths }
-                                              : l,
-                                          ),
-                                        );
-                                        setError(undefined);
-                                      }}
-                                    >
-                                      {PT_MONTH_OPTIONS.map((m) => (
-                                        <option key={m} value={m}>
-                                          {m} {m === 1 ? 'Month' : 'Months'}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                  <div>
-                                    <span className="label">Price per Section</span>
-                                    <div className="locked flex items-center gap-1 font-medium tabular-nums">
-                                      <Icon name="lock" className="size-3 shrink-0 text-[#887E63]" />
-                                      <span>{ptMoney(vp.price)}</span>
-                                    </div>
-                                  </div>
-                                  <div>
-                                    <span className="label">Total Amount</span>
-                                    <output className="locked block font-semibold text-[#302B27] tabular-nums">
-                                      {lineAmount
-                                        ? ptMoney(lineAmount)
-                                        : ptMoney(String(Number(vp.price) * (line.ptSections ?? 1)))}
-                                    </output>
-                                  </div>
-                                </div>
-                                <p className="rounded-md bg-white/80 px-2.5 py-1.5 text-xs text-[#51463F] tabular-nums">
-                                  {line.ptSections ?? 1}{' '}
-                                  {(line.ptSections ?? 1) === 1 ? 'section' : 'sections'} &times;{' '}
-                                  {ptMoney(vp.price)} ={' '}
-                                  <strong className="text-[#302B27]">
-                                    {lineAmount
-                                      ? ptMoney(lineAmount)
-                                      : ptMoney(String(Number(vp.price) * (line.ptSections ?? 1)))}
-                                  </strong>
-                                </p>
-                              </>
-                            ) : (
-                              <p className="alert" role="alert">
-                                {feeErr ?? 'Personal Training rate is not configured.'}
-                              </p>
-                            )}
-                            {feeErr && Number(vp.price) > 0 && (
-                              <p className="text-xs text-red-700" role="alert">
-                                {feeErr}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
                 </>
               )}
+
+              {/* Independent Personal Training Service (never requires a member or membership plan) */}
+              <div className="space-y-2.5 border-t border-[#EEE9DC] pt-3 sm:col-span-2">
+                <div
+                  className={`rounded-lg border px-3 py-2.5 ${
+                    ptLine ? 'border-[#C9BD96] bg-[#E2DCC7]/35' : 'border-[#DDD6C5] bg-white'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      className={`flex items-center gap-2 text-sm font-medium ${
+                        ptAvailable || ptLine
+                          ? 'cursor-pointer text-[#302B27]'
+                          : 'cursor-not-allowed text-[#6E654E]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!!ptLine}
+                        disabled={!ptAvailable && !ptLine}
+                        onChange={togglePersonalTraining}
+                      />
+                      <span>Add Personal Training</span>
+                    </label>
+                    {ptLine && (
+                      <span className="text-sm font-semibold tabular-nums text-[#302B27]">
+                        {fresh ? inr(quotedLine(PT_LINE_KEY)?.amount ?? '0') : '…'}
+                      </span>
+                    )}
+                  </div>
+
+                  {!ptAvailable && !ptLine && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E654E]">
+                      <span>
+                        {settings.ptEnabled
+                          ? 'Personal Training rate is not configured.'
+                          : 'Personal Training is currently disabled.'}
+                      </span>
+                      {admin && (
+                        <Link
+                          href="/plans"
+                          className="font-medium text-[#51463F] underline underline-offset-2"
+                        >
+                          Configure
+                        </Link>
+                      )}
+                    </div>
+                  )}
+
+                  {ptLine && (
+                    <div className="mt-2.5 space-y-2.5">
+                      {ptAvailable ? (
+                        <>
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div>
+                              <label className="label" htmlFor="pt-sessions">
+                                Number of Sessions
+                              </label>
+                              <SectionCount
+                                id="pt-sessions"
+                                textValue={ptLine.ptSectionsText ?? String(ptLine.ptSections ?? 1)}
+                                numericValue={ptLine.ptSections ?? 1}
+                                error={ptError}
+                                onTextChange={(ptSectionsText) => {
+                                  const parsed = validateIntegerInput(ptSectionsText, {
+                                    label: 'Number of sessions',
+                                    min: 1,
+                                    max: 100,
+                                  });
+                                  setLines((ls) =>
+                                    ls.map((l) =>
+                                      l.itemType === 'PERSONAL_TRAINING'
+                                        ? {
+                                            ...l,
+                                            quantity: 1,
+                                            ptSectionsText,
+                                            ...(parsed.value !== undefined
+                                              ? { ptSections: parsed.value }
+                                              : {}),
+                                          }
+                                        : l,
+                                    ),
+                                  );
+                                  setError(undefined);
+                                }}
+                                onStep={(ptSections) => {
+                                  setLines((ls) =>
+                                    ls.map((l) =>
+                                      l.itemType === 'PERSONAL_TRAINING'
+                                        ? {
+                                            ...l,
+                                            quantity: 1,
+                                            ptSections,
+                                            ptSectionsText: String(ptSections),
+                                          }
+                                        : l,
+                                    ),
+                                  );
+                                  setError(undefined);
+                                }}
+                              />
+                            </div>
+                            <div>
+                              <label className="label" htmlFor="pt-months">
+                                Duration
+                              </label>
+                              <select
+                                id="pt-months"
+                                className="input"
+                                value={ptLine.ptDurationMonths ?? 1}
+                                onChange={(e) => {
+                                  const ptDurationMonths = Number(e.target.value);
+                                  setLines((ls) =>
+                                    ls.map((l) =>
+                                      l.itemType === 'PERSONAL_TRAINING'
+                                        ? { ...l, quantity: 1, ptDurationMonths }
+                                        : l,
+                                    ),
+                                  );
+                                  setError(undefined);
+                                }}
+                              >
+                                {PT_MONTH_OPTIONS.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m} {m === 1 ? 'Month' : 'Months'}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <span className="label">Price per Session</span>
+                              <div className="locked flex items-center gap-1 font-medium tabular-nums">
+                                <Icon name="lock" className="size-3 shrink-0 text-[#887E63]" />
+                                <span>{ptMoney(ptRate)}</span>
+                              </div>
+                            </div>
+                            <div>
+                              <span className="label">Total</span>
+                              <output className="locked block font-semibold text-[#302B27] tabular-nums">
+                                {fresh && quotedLine(PT_LINE_KEY)?.amount
+                                  ? ptMoney(quotedLine(PT_LINE_KEY)!.amount)
+                                  : ptMoney(String(Number(ptRate) * (ptLine.ptSections ?? 1)))}
+                              </output>
+                            </div>
+                          </div>
+                          <p className="rounded-md bg-white/80 px-2.5 py-1.5 text-xs text-[#51463F] tabular-nums">
+                            {ptLine.ptSections ?? 1}{' '}
+                            {(ptLine.ptSections ?? 1) === 1 ? 'session' : 'sessions'} &times;{' '}
+                            {ptMoney(ptRate)} ={' '}
+                            <strong className="text-[#302B27]">
+                              {fresh && quotedLine(PT_LINE_KEY)?.amount
+                                ? ptMoney(quotedLine(PT_LINE_KEY)!.amount)
+                                : ptMoney(String(Number(ptRate) * (ptLine.ptSections ?? 1)))}
+                            </strong>
+                          </p>
+                        </>
+                      ) : (
+                        <p className="alert" role="alert">
+                          {ptError ?? 'Personal Training is currently disabled.'}
+                        </p>
+                      )}
+                      {ptError && ptAvailable && (
+                        <p className="text-xs text-red-700" role="alert">
+                          {ptError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
 
               {derivedValidity && (
                 <div className="locked flex flex-wrap items-center justify-between gap-2 text-xs sm:col-span-2">
@@ -1594,19 +1670,21 @@ function Editor({
                               setError(undefined);
                             }}
                           />
-                          <span className="ml-auto w-20 text-right text-sm font-medium tabular-nums text-[#302B27] sm:w-24">
-                            {amount ? inr(amount) : '…'}
-                          </span>
-                          <button
-                            type="button"
-                            className="grid size-9 place-items-center rounded-md text-[#887E63] hover:bg-red-50 hover:text-red-700"
-                            aria-label={`Remove ${name}`}
-                            onClick={() =>
-                              setLines((ls) => ls.filter((l) => l.lineKey !== line.lineKey))
-                            }
-                          >
-                            <Icon name="remove" />
-                          </button>
+                          <div className="ml-auto flex shrink-0 items-center gap-1">
+                            <span className="min-w-14 text-right text-sm font-medium tabular-nums text-[#302B27] sm:min-w-20">
+                              {amount ? inr(amount) : '…'}
+                            </span>
+                            <button
+                              type="button"
+                              className="grid size-9 place-items-center rounded-md text-[#887E63] hover:bg-red-50 hover:text-red-700"
+                              aria-label={`Remove ${name}`}
+                              onClick={() =>
+                                setLines((ls) => ls.filter((l) => l.lineKey !== line.lineKey))
+                              }
+                            >
+                              <Icon name="remove" />
+                            </button>
+                          </div>
                         </li>
                       );
                     })}
@@ -1686,7 +1764,7 @@ function Editor({
                   {PAYMENT_METHODS.map((m) => (
                     <label
                       key={m.value}
-                      className="flex cursor-pointer items-center justify-center rounded-lg border border-[#DDD6C5] bg-white px-3 py-2 text-sm font-medium text-[#51463F] hover:bg-[#F7F5EE] has-checked:border-[#51463F] has-checked:bg-[#51463F] has-checked:text-white has-focus-visible:ring-2 has-focus-visible:ring-[#B6A369]"
+                      className="flex min-h-10 cursor-pointer items-center justify-center rounded-lg border border-[#DDD6C5] bg-white px-2 py-2 text-sm font-medium text-[#51463F] hover:bg-[#F7F5EE] has-checked:border-[#51463F] has-checked:bg-[#51463F] has-checked:text-white has-focus-visible:ring-2 has-focus-visible:ring-[#B6A369] sm:px-3"
                     >
                       <input
                         type="radio"
@@ -1901,7 +1979,7 @@ function Editor({
           aria-label="Receipt Preview"
           className="fixed inset-0 z-40 flex flex-col bg-[#F1F0E9] lg:hidden print:static print:block"
         >
-          <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-[#DDD6C5] bg-[#E2DCC7] px-3 py-2 print:hidden">
+          <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-[#DDD6C5] bg-[#E2DCC7] pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] print:hidden">
             <button
               type="button"
               className="btn min-h-9 border-[#C9BD96] bg-white px-2.5 py-1 text-xs font-medium text-[#302B27]"
@@ -1914,21 +1992,21 @@ function Editor({
             </span>
             <button
               type="button"
-              className="grid size-9 shrink-0 place-items-center rounded-lg text-[#51463F] hover:bg-white/60"
+              className="grid size-10 shrink-0 place-items-center rounded-lg text-[#51463F] hover:bg-white/60"
               aria-label="Close preview"
               onClick={() => show('edit')}
             >
               <Icon name="remove" />
             </button>
           </div>
-          <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 pb-8">
+          <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(2rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]">
             {previewPanel}
           </div>
         </div>
       )}
 
       {/* Mobile fixed bottom bar: compact total, Save Receipt, and Preview Receipt */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#DDD6C5] bg-white/95 px-3 py-2.5 shadow-[0_-4px_12px_rgb(0_0_0/0.06)] backdrop-blur lg:hidden print:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#DDD6C5] bg-white/95 pt-2.5 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.625rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] shadow-[0_-4px_12px_rgb(0_0_0/0.06)] backdrop-blur lg:hidden print:hidden">
         <div className="mx-auto flex max-w-lg items-center gap-2">
           <div className="min-w-0 flex-1 leading-tight">
             <span className="block text-[10px] font-medium tracking-wide text-[#6E654E] uppercase">
@@ -1969,19 +2047,23 @@ function Editor({
               <Pair
                 k="Client"
                 v={
-                  [form.memberName.trim(), form.memberCode.trim()].filter(Boolean).join(' · ') ||
-                  '-'
+                  isPtOnly && !form.memberId
+                    ? 'Walk-in Customer'
+                    : [form.memberName.trim(), form.memberCode.trim()].filter(Boolean).join(' · ') ||
+                      '-'
                 }
               />
               {derivedMembershipType && <Pair k="Membership & Services" v={derivedMembershipType} />}
-              {derivedValidity && <Pair k="Valid Thru" v={receiptDay(derivedValidity.end)} />}
+              {!isPtOnly && derivedValidity && <Pair k="Valid Thru" v={receiptDay(derivedValidity.end)} />}
             </dl>
             <dl className="space-y-0.5 border-t border-[#DDD6C5] pt-2">
               {q.lines.map((l, idx) => {
                 const isVar =
+                  l.itemType === 'PERSONAL_TRAINING' ||
                   (l.catalogueItemId
                     ? byId.get(l.catalogueItemId)?.membershipPlan?.pricingType === 'VARIABLE'
-                    : false) || isPersonalTraining(l.name);
+                    : false) ||
+                  isPersonalTraining(l.name);
                 const ptDetail = ptBreakdownLabel(
                   l.ptSections,
                   l.ptDurationMonths,
@@ -1989,7 +2071,7 @@ function Editor({
                 );
                 return (
                   <Pair
-                    key={`${l.catalogueItemId ?? 'custom'}-${idx}`}
+                    key={`${l.itemType ?? l.catalogueItemId ?? 'custom'}-${idx}`}
                     k={ptDetail ? `${l.name} (${ptDetail})` : isVar ? l.name : `${l.name} × ${l.quantity}`}
                     v={inr(l.amount)}
                   />
@@ -2083,7 +2165,7 @@ function Panel({
     >
       <summary>
         {icon && (
-          <span className="grid size-9 place-items-center rounded-lg bg-[#E2DCC7]/75 text-[#51463F] transition-colors group-open:bg-[#51463F] group-open:text-white">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E2DCC7]/75 text-[#51463F] transition-colors group-open:bg-[#51463F] group-open:text-white">
             <Icon name={icon} />
           </span>
         )}
@@ -2092,12 +2174,12 @@ function Panel({
           <span className="block truncate text-sm text-[#6E654E]">{summary}</span>
         </span>
         {badge && (
-          <span className="chip bg-[#E2DCC7]/75 text-[#51463F]">
+          <span className="chip shrink-0 bg-[#E2DCC7]/75 text-[#51463F]">
             <Icon name="lock" className="size-3" />
             {badge}
           </span>
         )}
-        <Icon name="chevron" className="size-5 text-[#887E63] transition-transform group-open:rotate-180" />
+        <Icon name="chevron" className="size-5 shrink-0 text-[#887E63] transition-transform group-open:rotate-180" />
       </summary>
       <div className="panel-body">{children}</div>
     </details>
@@ -2242,7 +2324,7 @@ function SectionCount({
       <button
         type="button"
         className={step}
-        aria-label="Decrease number of sections"
+        aria-label="Decrease number of sessions"
         disabled={cur <= 1}
         onClick={() => onStep(Math.max(1, Math.min(100, cur - 1)))}
       >
@@ -2262,7 +2344,7 @@ function SectionCount({
       <button
         type="button"
         className={step}
-        aria-label="Increase number of sections"
+        aria-label="Increase number of sessions"
         disabled={cur >= 100}
         onClick={() => onStep(Math.max(1, Math.min(100, cur + 1)))}
       >
@@ -2288,7 +2370,7 @@ function Quantity({
   onStep: (n: number) => void;
 }) {
   const cur = /^\d+$/.test(textValue.trim()) ? Number(textValue.trim()) : numericValue;
-  const step = 'grid size-9 shrink-0 place-items-center text-[#51463F] hover:bg-[#F7F5EE] disabled:opacity-40';
+  const step = 'grid size-10 shrink-0 place-items-center text-[#51463F] hover:bg-[#F7F5EE] disabled:opacity-40 lg:size-9';
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#DDD6C5] bg-white focus-within:border-[#B6A369] focus-within:ring-2 focus-within:ring-[#E2DCC7]">
@@ -2307,7 +2389,7 @@ function Quantity({
           max={1000}
           required
           error={error}
-          className="w-12 border-x border-[#DDD6C5] bg-white px-1 py-1.5 text-center text-sm text-[#302B27] tabular-nums outline-none"
+          className="w-14 border-x border-[#DDD6C5] bg-white px-1 py-1.5 text-center text-sm text-[#302B27] tabular-nums outline-none lg:w-12"
           aria-label={`Quantity of ${name}`}
           value={textValue}
           onValueChange={onTextChange}

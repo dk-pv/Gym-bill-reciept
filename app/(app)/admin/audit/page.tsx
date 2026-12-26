@@ -126,7 +126,7 @@ export default function AuditLogPage() {
                         {log.actorName ?? 'System'}
                       </span>
                     </div>
-                    <p className="text-xs text-[#51463F]">{log.summary}</p>
+                    <p className="break-words text-xs text-[#51463F]">{log.summary}</p>
                   </div>
                   <span className="shrink-0 text-xs text-[#6E654E]">
                     {receiptDate(log.createdAt)}, {receiptTime(log.createdAt)}

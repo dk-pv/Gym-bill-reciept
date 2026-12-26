@@ -17,12 +17,21 @@ import { CountryCodePhoneInput } from './country-code-phone-input';
 import { Icon } from './icon';
 import { useToast } from './toast-provider';
 
-const offsetMm = () => Number(localStorage.getItem('bnb.thermalOffsetMm')) || 0;
+const offsetMm = () => {
+  try {
+    return Number(localStorage.getItem('bnb.thermalOffsetMm')) || 0;
+  } catch {
+    return 0;
+  }
+};
 const fileName = (r: Receipt) => `${r.receiptNumber.replaceAll('/', '-')}.pdf`;
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
-  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
@@ -110,17 +119,17 @@ export function ReceiptActions({
 
   const hint = isSaved ? undefined : 'Save the receipt first to enable these actions.';
   const btnCls = oneRow
-    ? 'btn min-h-10 min-w-0 justify-center gap-1 px-1.5 py-1.5 text-[11px] whitespace-nowrap sm:gap-1.5 sm:px-2.5 sm:text-xs lg:min-h-9 lg:shrink-0 lg:px-2.5'
+    ? 'btn min-h-10 min-w-0 justify-center gap-1 px-1 py-1.5 text-[11px] whitespace-nowrap sm:gap-1.5 sm:px-2.5 sm:text-xs xl:min-h-9 xl:shrink-0 xl:px-2.5'
     : 'btn';
 
   return (
     <div className="space-y-1.5">
       {oneRow ? (
-        <div className="flex flex-col gap-1.5 overflow-hidden lg:flex-row lg:flex-nowrap lg:items-center lg:gap-1.5 lg:overflow-visible">
+        <div className="flex flex-col gap-1.5 overflow-hidden xl:flex-row xl:flex-nowrap xl:items-center xl:gap-1.5 xl:overflow-visible">
           {primaryActions && (
-            <div className="flex min-w-0 items-center gap-1.5 lg:contents">{primaryActions}</div>
+            <div className="flex min-w-0 items-center gap-1.5 xl:contents">{primaryActions}</div>
           )}
-          <div className="grid min-w-0 grid-cols-3 gap-1.5 lg:contents">
+          <div className="grid min-w-0 grid-cols-3 gap-1.5 xl:contents">
             {children}
             <button
               type="button"
@@ -247,6 +256,7 @@ function WhatsAppDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [phone, setPhone] = useState(r.memberPhone ?? '');
   const [file, setFile] = useState<File>();
+  const [sharingBusy, setSharingBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [done, setDone] = useState<React.ReactNode>();
 
@@ -260,7 +270,13 @@ function WhatsAppDialog({
 
   const nativeAndroid = isNativeReceiptAvailable();
   const nativeShare = !nativeAndroid && !!file && !!navigator.canShare?.({ files: [file] });
-  const recipient = r.memberName && r.memberName !== '-' && r.memberName !== 'Walk-in' ? r.memberName : 'there';
+  const recipient =
+    r.memberName &&
+    r.memberName !== '-' &&
+    r.memberName !== 'Walk-in' &&
+    r.memberName !== 'Walk-in Customer'
+      ? r.memberName
+      : 'there';
   const text = `Hi ${recipient}, here is your ${r.issuer.businessName} receipt ${r.receiptNumber} for ${receiptMoney(r.total)}.`;
 
   function number() {
@@ -270,9 +286,11 @@ function WhatsAppDialog({
   }
 
   async function openChat() {
+    if (sharingBusy) return;
     const digits = number();
     if (!digits || !file) return;
     if (nativeAndroid) {
+      setSharingBusy(true);
       try {
         const res = await shareReceiptPdfNative(file, file.name, text, false);
         if (res) {
@@ -282,6 +300,8 @@ function WhatsAppDialog({
       } catch (err) {
         setError(errorMessage(err));
         return;
+      } finally {
+        setSharingBusy(false);
       }
     }
     download(file, file.name);
@@ -295,19 +315,23 @@ function WhatsAppDialog({
 
   function share(e: React.FormEvent) {
     e.preventDefault();
+    if (sharingBusy) return;
     setError(undefined);
     if (nativeAndroid) {
       if (!number() || !file) return;
-      shareReceiptPdfNative(file, file.name, text, true).then(
-        (res) => {
-          if (res) {
-            setDone('Opened WhatsApp share. Confirm delivery in WhatsApp.');
-          } else {
-            void openChat();
-          }
-        },
-        (err: Error) => setError(errorMessage(err)),
-      );
+      setSharingBusy(true);
+      shareReceiptPdfNative(file, file.name, text, true)
+        .then(
+          (res) => {
+            if (res) {
+              setDone('Opened WhatsApp share. Confirm delivery in WhatsApp.');
+            } else {
+              void openChat();
+            }
+          },
+          (err: Error) => setError(errorMessage(err)),
+        )
+        .finally(() => setSharingBusy(false));
       return;
     }
     if (!nativeShare) {
@@ -315,10 +339,15 @@ function WhatsAppDialog({
       return;
     }
     if (!number() || !file) return;
-    navigator.share({ files: [file], text }).then(
-      () => setDone('Share sheet closed. Confirm delivery in WhatsApp.'),
-      (err: Error) => (err.name === 'AbortError' ? setDone('Sharing cancelled.') : setError(errorMessage(err))),
-    );
+    setSharingBusy(true);
+    navigator
+      .share({ files: [file], text })
+      .then(
+        () => setDone('Share sheet closed. Confirm delivery in WhatsApp.'),
+        (err: Error) =>
+          err.name === 'AbortError' ? setDone('Sharing cancelled.') : setError(errorMessage(err)),
+      )
+      .finally(() => setSharingBusy(false));
   }
 
   return (
@@ -349,8 +378,8 @@ function WhatsAppDialog({
           <button type="button" className="btn w-full sm:w-auto" onClick={() => dialog.current?.close()}>
             {done ? 'Close' : 'Cancel'}
           </button>
-          <button className="btn-primary w-full sm:w-auto" disabled={!file}>
-            {file ? 'Continue' : 'Preparing PDF…'}
+          <button className="btn-primary w-full sm:w-auto" disabled={!file || sharingBusy}>
+            {file ? (sharingBusy ? 'Opening…' : 'Continue') : 'Preparing PDF…'}
           </button>
         </div>
       </form>

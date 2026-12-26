@@ -127,8 +127,8 @@ function SavedReceiptsInner({
         )}
       </div>
 
-      <div className="card grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-        <div className="sm:col-span-2">
+      <div className="card grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
+        <div className="sm:col-span-2 lg:col-span-4 xl:col-span-2">
           <label className="label" htmlFor="dash-sr-search">Search</label>
           <div className="relative">
             <Icon
@@ -510,7 +510,7 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
               <p className="mb-1 font-semibold uppercase">{item.name}</p>
               <dl className="grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
                 <div className="flex justify-between gap-2">
-                  <dt className="text-[#6E654E]">Sections</dt>
+                  <dt className="text-[#6E654E]">Sessions</dt>
                   <dd className="font-medium tabular-nums">{item.ptSections}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
@@ -520,7 +520,7 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-[#6E654E]">Rate per Section</dt>
+                  <dt className="text-[#6E654E]">Rate per Session</dt>
                   <dd className="font-medium tabular-nums">{ptMoney(item.ptRatePerSection!)}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
@@ -634,7 +634,7 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
         )}
       </div>
 
-      <div className="preview-stage overflow-x-auto rounded-xl border border-[#DDD6C5] bg-stage p-3">
+      <div className="preview-stage overflow-x-auto rounded-xl border border-[#DDD6C5] bg-stage p-2 sm:p-3">
         <div className="receipt-sheet mx-auto w-fit" data-width={r.paperWidthMm ?? 100}>
           <BnbReceipt r={r} />
         </div>

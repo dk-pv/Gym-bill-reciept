@@ -239,7 +239,7 @@ export default function AdminSettingsPage() {
       </div>
 
       {showPreview && (
-        <aside className="preview-stage rounded-2xl border border-[#DDD6C5] bg-stage px-3 py-4 sm:px-6 sm:py-6 lg:sticky lg:top-28">
+        <aside className="preview-stage overflow-x-auto rounded-2xl border border-[#DDD6C5] bg-stage px-3 py-4 sm:px-6 sm:py-6 lg:sticky lg:top-28">
           <p className="mb-3 text-center text-xs text-[#51463F]">
             Sample {s.paperWidthMm ?? 100} mm preview
           </p>

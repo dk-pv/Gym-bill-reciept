@@ -230,17 +230,17 @@ export function AdminManagement() {
                       ? `${receiptDate(a.lastLoginAt)}, ${receiptTime(a.lastLoginAt)}`
                       : 'Never'}
                   </p>
-                  <div className="flex flex-wrap gap-1.5 border-t border-[#EEE9DC] pt-2">
+                  <div className="flex flex-wrap gap-2 border-t border-[#EEE9DC] pt-2">
                     <button
                       type="button"
-                      className="btn min-h-9 flex-1 text-xs"
+                      className="btn min-h-9 min-w-[6.5rem] flex-1 text-xs"
                       onClick={() => setEditing(a)}
                     >
                       Edit
                     </button>
                     <button
                       type="button"
-                      className="btn min-h-9 flex-1 text-xs"
+                      className="btn min-h-9 min-w-[6.5rem] flex-1 text-xs"
                       onClick={() => setResetTarget(a)}
                     >
                       Reset Password
@@ -248,7 +248,7 @@ export function AdminManagement() {
                     {!disableDeactivate && (
                       <button
                         type="button"
-                        className={`btn min-h-9 flex-1 text-xs ${
+                        className={`btn min-h-9 min-w-[6.5rem] flex-1 text-xs ${
                           a.active ? 'text-red-700' : 'text-emerald-800'
                         }`}
                         onClick={() => void toggleStatus(a)}
@@ -329,6 +329,7 @@ function AdminFormModal({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError(undefined);
     const trimmedName = fullName.trim();
     const normalizedEmail = email.trim().toLowerCase();
@@ -559,6 +560,7 @@ function ResetAdminPasswordModal({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError(undefined);
     if (!STRONG_PASSWORD_PATTERN.test(password)) {
       return setError(PASSWORD_HINT);

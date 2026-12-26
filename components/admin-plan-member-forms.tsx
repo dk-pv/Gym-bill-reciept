@@ -66,6 +66,7 @@ function PaperSettingsFormInner({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     try {
       const updated = await api.updatePaperWidth(width);
@@ -200,6 +201,7 @@ function MemberIdConfigFormInner({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setTouched({ digits: true, start: true });
     const nextPrefix = prefix.trim().toUpperCase();
     if (!/^[A-Z0-9]{1,12}$/.test(nextPrefix)) {
@@ -341,6 +343,7 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
   const toast = useToast();
   const [reloadKey, setReloadKey] = useState(0);
   const plans = useApi(() => api.listAdminPlans(true, false), `admin-plans:${reloadKey}`);
+  const settings = useApi(() => api.getSettings(), `admin-pt-settings:${reloadKey}`);
 
   const [editing, setEditing] = useState<MembershipPlan | null>(null);
   const [name, setName] = useState('');
@@ -370,6 +373,7 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
 
   async function savePlan(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const trimmedName = name.trim();
     if (!trimmedName) return setError('Plan name is required.');
     const priceCheck = validateDecimalInput(price, { label: 'Price' });
@@ -411,21 +415,28 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
   }
 
   const allPlans = plans.data ?? [];
-  const ptPlan =
-    allPlans.find((p) => p.planCode === 'PT' || p.pricingType === 'VARIABLE') ?? null;
-  const visiblePlans = allPlans.filter((p) => p.id !== ptPlan?.id && !p.archivedAt);
+  const visiblePlans = allPlans.filter(
+    (p) => p.pricingType !== 'VARIABLE' && p.planCode !== 'PT' && !p.archivedAt,
+  );
 
   return (
     <div className="space-y-5">
-      {ptPlan && (
+      {settings.error ? (
+        <p className="alert" role="alert">{settings.error}</p>
+      ) : settings.data ? (
         <PersonalTrainingConfigCard
-          key={`${ptPlan.id}:${ptPlan.price}:${ptPlan.active}:${ptPlan.updatedAt}`}
-          plan={ptPlan}
+          key={`${settings.data.ptEnabled}:${settings.data.ptRatePerSession}:${settings.data.updatedAt}`}
+          ptEnabled={settings.data.ptEnabled}
+          ptRatePerSession={settings.data.ptRatePerSession}
           onSaved={() => {
             setReloadKey((n) => n + 1);
             onChanged?.();
           }}
         />
+      ) : (
+        <div className="rounded-xl border border-[#C9BD96] bg-[#E2DCC7]/40 p-4 text-sm text-[#6E654E]">
+          Loading Personal Training configuration…
+        </div>
       )}
 
       <div className="space-y-4">
@@ -436,12 +447,12 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
           </p>
         </div>
 
-        <form className="grid gap-3 rounded-xl border border-[#DDD6C5] bg-[#F1F0E9]/60 p-3.5 sm:grid-cols-12" onSubmit={savePlan} noValidate>
-          <div className="sm:col-span-5">
+        <form className="grid grid-cols-1 gap-3 rounded-xl border border-[#DDD6C5] bg-[#F1F0E9]/60 p-3.5 sm:grid-cols-2" onSubmit={savePlan} noValidate>
+          <div className="sm:col-span-2">
             <label className="label" htmlFor="plan-name">{editing ? 'Edit Plan Name *' : 'Plan Name *'}</label>
             <input id="plan-name" className="input" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
           </div>
-          <div className="sm:col-span-3">
+          <div>
             <label className="label" htmlFor="plan-price">Price (₹) *</label>
             <NumericInput
               id="plan-price"
@@ -454,33 +465,35 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
               }}
             />
           </div>
-          <div className="sm:col-span-2">
-            <label className="label" htmlFor="plan-dur">Duration *</label>
-            <NumericInput
-              id="plan-dur"
-              mode="integer"
-              min={1}
-              max={3650}
-              required
-              value={durationValue}
-              onValueChange={(v) => {
-                setDurationValue(v);
-                setError(undefined);
-              }}
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="label" htmlFor="plan-unit">Unit *</label>
-            <select id="plan-unit" className="input" value={durationUnit} onChange={(e) => setDurationUnit(e.target.value as DurationUnit)}>
-              {DURATION_UNITS.map((u) => (
-                <option key={u.value} value={u.value}>{u.label}</option>
-              ))}
-            </select>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label" htmlFor="plan-dur">Duration *</label>
+              <NumericInput
+                id="plan-dur"
+                mode="integer"
+                min={1}
+                max={3650}
+                required
+                value={durationValue}
+                onValueChange={(v) => {
+                  setDurationValue(v);
+                  setError(undefined);
+                }}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="plan-unit">Unit *</label>
+              <select id="plan-unit" className="input" value={durationUnit} onChange={(e) => setDurationUnit(e.target.value as DurationUnit)}>
+                {DURATION_UNITS.map((u) => (
+                  <option key={u.value} value={u.value}>{u.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          {error && <p className="alert sm:col-span-12" role="alert">{error}</p>}
+          {error && <p className="alert sm:col-span-2" role="alert">{error}</p>}
 
-          <div className="flex flex-wrap justify-end gap-2 sm:col-span-12">
+          <div className="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
             {editing && (
               <button type="button" className="btn w-full sm:w-auto" disabled={busy} onClick={resetForm}>
                 Cancel
@@ -568,38 +581,41 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
 }
 
 function PersonalTrainingConfigCard({
-  plan,
+  ptEnabled,
+  ptRatePerSession,
   onSaved,
 }: {
-  plan: MembershipPlan;
+  ptEnabled: boolean;
+  ptRatePerSession: string;
   onSaved: () => void;
 }) {
   const toast = useToast();
-  const [rate, setRate] = useState(Number(plan.price) > 0 ? plan.price : '');
-  const [active, setActive] = useState(plan.active && !plan.archivedAt);
+  const [rate, setRate] = useState(Number(ptRatePerSession) > 0 ? ptRatePerSession : '');
+  const [enabled, setEnabled] = useState(ptEnabled);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
   const rateCheck = validateDecimalInput(rate, {
-    label: 'Price per section',
-    required: active,
+    label: 'Price per session',
+    required: enabled,
   });
   const validRate = rateCheck.value !== undefined && !rateCheck.error;
-  const exampleTotal = validRate ? String(Number(rateCheck.value) * 10) : null;
+  const exampleTotal = validRate ? String(Number(rateCheck.value) * 5) : null;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (rateCheck.error) return setError(rateCheck.error);
     const trimmed = rateCheck.value;
-    if (active && !trimmed) {
-      return setError('Enter a price per section before activating Personal Training.');
+    if (enabled && !trimmed) {
+      return setError('Enter a price per session before enabling Personal Training.');
     }
     setBusy(true);
     setError(undefined);
     try {
-      await api.updatePlan(plan.id, {
-        ...(trimmed ? { price: trimmed } : {}),
-        active,
+      await api.updatePersonalTrainingSettings({
+        ptEnabled: enabled,
+        ...(trimmed ? { ptRatePerSession: trimmed } : {}),
       });
       toast.success('Personal Training settings saved.');
       onSaved();
@@ -615,33 +631,36 @@ function PersonalTrainingConfigCard({
   return (
     <form
       onSubmit={save}
+      noValidate
       className="space-y-3 rounded-xl border border-[#C9BD96] bg-[#E2DCC7]/40 p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-[#302B27]">Personal Training</h3>
+          <h3 className="text-sm font-semibold text-[#302B27]">
+            Personal Training Configuration
+          </h3>
           <p className="text-xs text-[#6E654E]">
-            Fixed rate per section. Duration (1–12 months) is informational only and does not change the total.
+            Independent billable service. Duration (1–12 months) is informational only and does not affect the total or create a membership plan.
           </p>
         </div>
         <span
           className={`chip ${
-            active && validRate
+            enabled && validRate
               ? 'bg-emerald-100 text-emerald-800'
               : 'bg-[#E2DCC7] text-[#51463F]'
           }`}
         >
-          {active && validRate ? 'Active' : active ? 'Rate required' : 'Inactive'}
+          {enabled && validRate ? 'Active' : enabled ? 'Rate required' : 'Disabled'}
         </span>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
-        <div className="sm:col-span-5">
-          <label className="label" htmlFor="pt-rate-per-section">
-            Price per section (₹) *
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+        <div className="min-w-0 sm:min-w-44 sm:flex-1">
+          <label className="label" htmlFor="pt-rate-per-session">
+            Price per Session (₹) *
           </label>
           <NumericInput
-            id="pt-rate-per-section"
+            id="pt-rate-per-session"
             mode="decimal"
             value={rate}
             onValueChange={(v) => {
@@ -650,33 +669,41 @@ function PersonalTrainingConfigCard({
             }}
           />
         </div>
-        <div className="sm:col-span-4">
-          <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-[#DDD6C5] bg-white px-3 text-sm font-medium text-[#302B27]">
+        <div className="shrink-0">
+          <label className="flex min-h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#DDD6C5] bg-white px-3 text-sm font-medium text-[#302B27]">
             <input
               type="checkbox"
-              checked={active}
+              checked={enabled}
               onChange={(e) => {
-                setActive(e.target.checked);
+                setEnabled(e.target.checked);
                 setError(undefined);
               }}
             />
-            Active for billing
+            Enable Personal Training
           </label>
         </div>
-        <div className="sm:col-span-3">
-          <button type="submit" className="btn-primary w-full" disabled={busy}>
+        <div className="w-full sm:w-auto sm:shrink-0">
+          <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
             <Icon name="save" className="size-4" />
-            {busy ? 'Saving…' : 'Save rate'}
+            {busy ? 'Saving…' : 'Save settings'}
           </button>
         </div>
       </div>
 
-      {exampleTotal && (
-        <p className="text-xs text-[#51463F] tabular-nums">
-          Example: 10 sections &times; {ptMoney(rate.trim())} ={' '}
-          <strong>{ptMoney(exampleTotal)}</strong>
-        </p>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#51463F] tabular-nums">
+        <span>
+          Current rate:{' '}
+          <strong>
+            {Number(ptRatePerSession) > 0 ? `${ptMoney(ptRatePerSession)} / session` : 'Not set'}
+          </strong>
+        </span>
+        {exampleTotal && (
+          <span>
+            Example: 5 sessions &times; {ptMoney(rate.trim())} ={' '}
+            <strong>{ptMoney(exampleTotal)}</strong>
+          </span>
+        )}
+      </div>
       {error && (
         <p className="alert" role="alert">
           {error}

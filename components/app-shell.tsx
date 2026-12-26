@@ -136,8 +136,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <CapacitorBridge />
       </Suspense>
       <div className="flex min-h-dvh w-full flex-col bg-[#F1F0E9]">
-        <header className="sticky top-0 z-30 border-b border-[#DDD6C5] bg-[#E2DCC7] print:hidden">
-          <div className="flex min-h-14 w-full items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-30 border-b border-[#DDD6C5] bg-[#E2DCC7] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] print:hidden">
+          <div className="mx-auto flex min-h-14 w-full max-w-[1440px] items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6 lg:px-8">
             <Link
               href={homeHref}
               className="flex min-w-0 items-center gap-2 text-[#302B27] transition-opacity hover:opacity-90 sm:gap-2.5"
@@ -204,7 +204,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </header>
 
-        <main className="w-full flex-1 px-3 py-3 sm:px-6 sm:py-6 lg:px-8">
+        <main className="w-full flex-1 pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:pt-6 sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] lg:pr-[max(2rem,env(safe-area-inset-right))] lg:pl-[max(2rem,env(safe-area-inset-left))]">
+          <div className="mx-auto w-full max-w-[1440px]">
           <Suspense fallback={null}>
             <StaffRouteGuard isAdmin={!authLoading && isAdmin} />
           </Suspense>
@@ -224,6 +225,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {children}
             </RouteChildrenVisibility>
           </Suspense>
+          </div>
         </main>
       </div>
     </HealthContext>
@@ -331,7 +333,7 @@ function AdminAccountMenu({
           id="account-menu"
           role="menu"
           aria-label="Admin menu"
-          className="absolute top-full right-0 z-40 mt-1.5 flex max-h-[calc(100dvh-4.5rem)] w-60 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-[#DDD6C5] bg-white shadow-lg"
+          className="absolute top-full right-0 z-40 mt-1.5 flex max-h-[calc(100dvh-4.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-60 max-w-[calc(100vw-1.5rem-env(safe-area-inset-left)-env(safe-area-inset-right))] flex-col overflow-hidden rounded-xl border border-[#DDD6C5] bg-white shadow-lg"
         >
           <div className="shrink-0 border-b border-[#EEE9DC] bg-[#F1F0E9]/70 px-3.5 py-2.5 text-xs">
             <p className="truncate font-semibold text-[#302B27]">{displayName}</p>
@@ -406,7 +408,7 @@ function AdminNavBar() {
       aria-label="Admin navigation"
       className="hidden border-t border-[#C9BD96]/70 bg-[#F7F5EE] px-3 py-1.5 md:block sm:px-6 lg:px-8"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1">
           {ADMIN_NAV_ITEMS.map((item) => {
             const active = isActive(item.href);
