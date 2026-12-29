@@ -19,20 +19,12 @@ const ReceiptDesignForm = dynamic(
   () => import('@/components/admin-forms').then((m) => m.ReceiptDesignForm),
   { ssr: false, loading: TabLoading },
 );
-const CatalogueManager = dynamic(
-  () => import('@/components/admin-forms').then((m) => m.CatalogueManager),
-  { ssr: false, loading: TabLoading },
-);
 const AdminManagement = dynamic(
   () => import('@/components/admin-management').then((m) => m.AdminManagement),
   { ssr: false, loading: TabLoading },
 );
 const MemberIdConfigForm = dynamic(
   () => import('@/components/admin-plan-member-forms').then((m) => m.MemberIdConfigForm),
-  { ssr: false, loading: TabLoading },
-);
-const MembershipPlansManager = dynamic(
-  () => import('@/components/admin-plan-member-forms').then((m) => m.MembershipPlansManager),
   { ssr: false, loading: TabLoading },
 );
 const PaperSettingsForm = dynamic(
@@ -44,18 +36,14 @@ type SettingsTab =
   | 'business'
   | 'design'
   | 'paper'
-  | 'plans'
   | 'member-id'
-  | 'catalogue'
   | 'admins';
 
 const SETTINGS_TABS: { id: SettingsTab; label: string; adminOnly?: boolean }[] = [
   { id: 'business', label: 'Business Information' },
   { id: 'design', label: 'Receipt Design' },
   { id: 'paper', label: 'Paper Settings' },
-  { id: 'plans', label: 'Membership Plans' },
   { id: 'member-id', label: 'Member ID Configuration' },
-  { id: 'catalogue', label: 'Catalogue Management' },
   { id: 'admins', label: 'Admin Management', adminOnly: true },
 ];
 
@@ -234,24 +222,10 @@ export default function AdminSettingsPage() {
           </section>
         )}
 
-        {tab === 'plans' && (
-          <section className="card space-y-4">
-            <h2 className="text-base font-semibold text-[#302B27]">Membership plans</h2>
-            <MembershipPlansManager onChanged={() => settings.reload()} />
-          </section>
-        )}
-
         {tab === 'member-id' && (
           <section className="card space-y-4">
             <h2 className="text-base font-semibold text-[#302B27]">Member ID configuration</h2>
             <MemberIdConfigForm settings={s} onSaved={() => settings.reload()} />
-          </section>
-        )}
-
-        {tab === 'catalogue' && (
-          <section id="catalogue" className="card space-y-4">
-            <h2 className="text-base font-semibold text-[#302B27]">Catalogue management</h2>
-            <CatalogueManager gstEnabled={s.gstEnabled} />
           </section>
         )}
 

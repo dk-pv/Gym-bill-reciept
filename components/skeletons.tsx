@@ -355,7 +355,7 @@ export function SettingsSkeleton() {
         <div className="space-y-3">
           <div className="skeleton h-6 w-28" />
           <div className="flex flex-wrap gap-1.5">
-            {[116, 108, 96, 128, 144, 132, 124].map((w, i) => (
+            {[156, 118, 112, 174, 144].map((w, i) => (
               <div key={i} className="skeleton h-9 rounded-lg" style={{ width: w }} />
             ))}
           </div>

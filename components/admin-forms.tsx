@@ -265,6 +265,10 @@ function ReceiptDesignFormInner({
 
   return (
     <div className="space-y-5">
+      <div className="border-b border-[#EEE9DC] pb-4">
+        <AssetSlot kind="LOGO" label="Business logo" currentUrl={settings.logoUrl} onUpdated={onSaved} />
+      </div>
+
       <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={save}>
         <div>
           <label className="label" htmlFor="des-heading">Receipt heading</label>
@@ -311,12 +315,6 @@ function ReceiptDesignFormInner({
           </button>
         </div>
       </form>
-
-      <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 2xl:grid-cols-3">
-        <AssetSlot kind="LOGO" label="Business logo" currentUrl={settings.logoUrl} onUpdated={onSaved} />
-        <AssetSlot kind="HEADER_IMAGE" label="Header image" currentUrl={settings.headerImageUrl} onUpdated={onSaved} />
-        <AssetSlot kind="RECEIPT_ASSET" label="Footer asset" currentUrl={settings.receiptAssetUrl} onUpdated={onSaved} />
-      </div>
     </div>
   );
 }
@@ -400,9 +398,8 @@ function AssetSlot({
   const shownUrl = staged ? staged.preview : currentUrl ? assetUrl(currentUrl) : null;
 
   return (
-    <div className="space-y-2 rounded-lg border border-slate-200 p-3">
-      <p className="text-sm font-medium text-slate-800">{label}</p>
-      <div className="grid h-24 place-items-center overflow-hidden rounded-md bg-slate-50 p-2">
+    <div className="flex flex-col gap-3 rounded-lg border border-slate-200 p-3 sm:flex-row sm:items-center sm:gap-4">
+      <div className="grid h-24 w-full shrink-0 place-items-center overflow-hidden rounded-md bg-slate-50 p-2 sm:w-40">
         {shownUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={shownUrl} alt={label} className="max-h-20 max-w-full object-contain" />
@@ -410,29 +407,32 @@ function AssetSlot({
           <span className="text-xs text-slate-400">None</span>
         )}
       </div>
-      {error && <p className="text-xs text-red-700" role="alert">{error}</p>}
-      <div className="flex flex-wrap gap-1.5">
-        <label className="btn cursor-pointer px-2.5 py-1.5 text-xs">
-          <Icon name="upload" className="size-3.5" />
-          {currentUrl ? 'Replace' : 'Upload'}
-          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={busy} onChange={onFile} />
-        </label>
-        {staged && (
-          <>
-            <button type="button" className="btn-primary px-2.5 py-1.5 text-xs" disabled={busy} onClick={saveUpload}>
-              {busy && <Icon name="spinner" className="size-3.5 animate-spin" />}
-              {busy ? 'Uploading…' : 'Save'}
+      <div className="min-w-0 flex-1 space-y-2">
+        <p className="text-sm font-medium text-slate-800">{label}</p>
+        {error && <p className="text-xs text-red-700" role="alert">{error}</p>}
+        <div className="flex flex-wrap gap-1.5">
+          <label className="btn cursor-pointer px-2.5 py-1.5 text-xs">
+            <Icon name="upload" className="size-3.5" />
+            {currentUrl ? 'Replace' : 'Upload'}
+            <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={busy} onChange={onFile} />
+          </label>
+          {staged && (
+            <>
+              <button type="button" className="btn-primary px-2.5 py-1.5 text-xs" disabled={busy} onClick={saveUpload}>
+                {busy && <Icon name="spinner" className="size-3.5 animate-spin" />}
+                {busy ? 'Uploading…' : 'Save'}
+              </button>
+              <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => setStaged(null)}>
+                Cancel
+              </button>
+            </>
+          )}
+          {!staged && currentUrl && (
+            <button type="button" className="btn px-2.5 py-1.5 text-xs text-red-700" disabled={busy} onClick={removeCurrent}>
+              Remove
             </button>
-            <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => setStaged(null)}>
-              Cancel
-            </button>
-          </>
-        )}
-        {!staged && currentUrl && (
-          <button type="button" className="btn px-2.5 py-1.5 text-xs text-red-700" disabled={busy} onClick={removeCurrent}>
-            Remove
-          </button>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
