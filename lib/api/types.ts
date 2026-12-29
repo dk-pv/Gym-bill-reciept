@@ -48,10 +48,18 @@ export interface StaffMember {
   mobile: string | null;
   role: 'STAFF';
   active: boolean;
+  ptEnabled: boolean;
+  ptRatePerSession: Money;
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
   receiptCount: number;
+}
+
+export interface PtStaffOption {
+  id: string;
+  fullName: string;
+  ptRatePerSession: Money;
 }
 
 export interface CreateStaffInput {
@@ -61,12 +69,16 @@ export interface CreateStaffInput {
   password: string;
   confirmPassword: string;
   active?: boolean;
+  ptEnabled?: boolean;
+  ptRatePerSession?: Money;
 }
 
 export interface UpdateStaffInput {
   fullName?: string;
   email?: string;
   mobile?: string | null;
+  ptEnabled?: boolean;
+  ptRatePerSession?: Money;
 }
 
 export interface AdminAccount {
@@ -366,6 +378,8 @@ export interface ReceiptLineInput {
   quantity: number;
   /** Rejected on server for catalogue items and PT; required (> 0) for manual custom items. */
   unitPrice?: Money;
+  /** Required when itemType is PERSONAL_TRAINING: active PT-enabled STAFF UUID. */
+  ptStaffId?: string;
   /** Required when itemType is PERSONAL_TRAINING (1-100 sessions). */
   ptSections?: number;
   /** Required when itemType is PERSONAL_TRAINING (1-12 months, informational only). */
@@ -414,6 +428,8 @@ interface LineValues {
   ptSections?: number | null;
   ptDurationMonths?: number | null;
   ptRatePerSection?: Money | null;
+  ptStaffId?: string | null;
+  ptStaffName?: string | null;
   amount: Money;
   discount: Money;
   gstRate: Money;

@@ -164,6 +164,7 @@ export function CountryCodePhoneInput({
         <input
           id={inputId}
           type="tel"
+          size={1}
           inputMode="tel"
           autoComplete="tel-national"
           disabled={disabled}
@@ -173,7 +174,7 @@ export function CountryCodePhoneInput({
           value={nationalDigits}
           onFocus={() => setOpen(false)}
           onChange={(e) => handleDigitsChange(e.target.value)}
-          className="min-w-0 flex-1 bg-transparent px-2.5 py-2 text-sm text-[#302B27] outline-none disabled:cursor-not-allowed disabled:text-[#6E654E] sm:px-3"
+          className="w-full min-w-0 flex-1 bg-transparent px-2.5 py-2 text-sm text-[#302B27] outline-none disabled:cursor-not-allowed disabled:text-[#6E654E] sm:px-3"
         />
       </div>
 

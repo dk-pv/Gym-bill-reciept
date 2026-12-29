@@ -54,6 +54,12 @@ body {
     touch-action: manipulation;
   }
 
+  input,
+  select,
+  textarea {
+    min-width: 0;
+  }
+
   input[type='date'] {
     min-width: 0;
     max-width: 100%;

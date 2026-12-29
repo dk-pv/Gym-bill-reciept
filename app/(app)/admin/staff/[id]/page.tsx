@@ -7,7 +7,7 @@ import { useAuth } from '@/components/auth-provider';
 import { DetailSkeleton } from '@/components/skeletons';
 import { api } from '@/lib/api/client';
 import { formatDisplayPhone } from '@/lib/countries';
-import { inr, receiptDate, receiptTime } from '@/lib/format';
+import { inr, ptMoney, receiptDate, receiptTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
 
 type Tab = 'receipts' | 'activity';
@@ -62,6 +62,15 @@ function StaffDetailInner() {
             }`}
           >
             {s.active ? 'Active' : 'Inactive'}
+          </span>
+          <span
+            className={`chip tabular-nums ${
+              s.ptEnabled
+                ? 'bg-[#E2DCC7] text-[#302B27]'
+                : 'bg-[#F1F0E9] text-[#6E654E]'
+            }`}
+          >
+            {s.ptEnabled ? `PT · ${ptMoney(s.ptRatePerSession)}/session` : 'PT Off'}
           </span>
         </div>
       </div>

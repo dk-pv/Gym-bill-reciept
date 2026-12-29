@@ -112,7 +112,7 @@ function BusinessDetailsFormInner({
   }
 
   return (
-    <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+    <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={save}>
       <div>
         <label className="label" htmlFor="biz-name">Business name *</label>
         <input id="biz-name" className="input" required maxLength={120} value={form.businessName} onChange={(e) => set('businessName')(e.target.value)} />
@@ -137,7 +137,7 @@ function BusinessDetailsFormInner({
         <label className="label" htmlFor="biz-pin">PIN code</label>
         <input id="biz-pin" className="input" maxLength={12} value={form.pinCode ?? ''} onChange={(e) => set('pinCode')(e.target.value)} />
       </div>
-      <div>
+      <div className="min-w-0">
         <label className="label" htmlFor="biz-phone">Contact number</label>
         <CountryCodePhoneInput
           id="biz-phone"
@@ -257,7 +257,7 @@ function ReceiptDesignFormInner({
 
   return (
     <div className="space-y-5">
-      <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+      <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={save}>
         <div>
           <label className="label" htmlFor="des-heading">Receipt heading</label>
           <input id="des-heading" className="input" maxLength={120} placeholder={settings.businessName} value={form.receiptHeading ?? ''} onChange={(e) => set('receiptHeading')(e.target.value)} />

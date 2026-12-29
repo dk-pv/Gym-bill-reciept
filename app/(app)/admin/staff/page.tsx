@@ -6,12 +6,14 @@ import { useAuth } from '@/components/auth-provider';
 import { useConfirm } from '@/components/confirm-provider';
 import { CountryCodePhoneInput } from '@/components/country-code-phone-input';
 import { Icon } from '@/components/icon';
+import { NumericInput } from '@/components/numeric-input';
 import { ListSkeleton } from '@/components/skeletons';
 import { useToast } from '@/components/toast-provider';
 import { api, errorMessage } from '@/lib/api/client';
 import type { StaffMember } from '@/lib/api/types';
 import { formatDisplayPhone, validateInternationalPhone } from '@/lib/countries';
-import { receiptDate, receiptTime } from '@/lib/format';
+import { ptMoney, receiptDate, receiptTime } from '@/lib/format';
+import { validateDecimalInput } from '@/lib/numeric';
 import {
   PASSWORD_HINT,
   STRONG_PASSWORD_MESSAGE,
@@ -134,6 +136,7 @@ export default function StaffManagementPage() {
                     <th className="px-4 py-3">Email</th>
                     <th className="px-4 py-3">Mobile Number</th>
                     <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">PT</th>
                     <th className="px-4 py-3">Created</th>
                     <th className="px-4 py-3">Last Login</th>
                     <th className="px-4 py-3 text-right">Receipts</th>
@@ -164,6 +167,15 @@ export default function StaffManagementPage() {
                         >
                           {s.active ? 'Active' : 'Inactive'}
                         </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs whitespace-nowrap">
+                        {s.ptEnabled ? (
+                          <span className="chip bg-[#E2DCC7] text-[#302B27] tabular-nums">
+                            {ptMoney(s.ptRatePerSession)}/session
+                          </span>
+                        ) : (
+                          <span className="text-[#887E63]">Off</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-xs text-[#6E654E]">
                         {receiptDate(s.createdAt)}
@@ -253,6 +265,12 @@ export default function StaffManagementPage() {
                     <dt className="text-[#6E654E]">Last Login</dt>
                     <dd className="font-medium text-[#302B27]">
                       {s.lastLoginAt ? receiptDate(s.lastLoginAt) : 'Never'}
+                    </dd>
+                  </div>
+                  <div className="col-span-2">
+                    <dt className="text-[#6E654E]">Personal Training</dt>
+                    <dd className="font-medium text-[#302B27] tabular-nums">
+                      {s.ptEnabled ? `${ptMoney(s.ptRatePerSession)}/session` : 'Off'}
                     </dd>
                   </div>
                 </dl>
@@ -361,6 +379,10 @@ function StaffFormModal({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [active, setActive] = useState(staff?.active ?? true);
+  const [ptEnabled, setPtEnabled] = useState(staff?.ptEnabled ?? false);
+  const [ptRate, setPtRate] = useState(
+    staff && Number(staff.ptRatePerSession) > 0 ? staff.ptRatePerSession : '',
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -388,6 +410,18 @@ function StaffFormModal({
       if (password !== confirmPassword) return setError('Passwords do not match.');
     }
 
+    let validPtRate: string | undefined;
+    if (ptEnabled) {
+      const rateCheck = validateDecimalInput(ptRate, {
+        label: 'PT rate per session',
+        allowZero: false,
+      });
+      if (rateCheck.error || !rateCheck.value) {
+        return setError(rateCheck.error ?? 'Enter a PT rate per session.');
+      }
+      validPtRate = rateCheck.value;
+    }
+
     setBusy(true);
     try {
       if (staff) {
@@ -395,6 +429,8 @@ function StaffFormModal({
           fullName: trimmedName,
           email: normalizedEmail,
           mobile: mobile.trim() || null,
+          ptEnabled,
+          ...(validPtRate ? { ptRatePerSession: validPtRate } : {}),
         });
         toast.success('Staff updated.');
       } else {
@@ -405,6 +441,8 @@ function StaffFormModal({
           password,
           confirmPassword,
           active,
+          ptEnabled,
+          ...(validPtRate ? { ptRatePerSession: validPtRate } : {}),
         });
         toast.success('Staff account created.');
       }
@@ -533,6 +571,48 @@ function StaffFormModal({
             </div>
           </>
         )}
+
+        <div className="space-y-2.5 rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/50 p-3">
+          <label
+            className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#302B27]"
+            htmlFor="st-pt-enabled"
+          >
+            <input
+              id="st-pt-enabled"
+              type="checkbox"
+              checked={ptEnabled}
+              disabled={busy}
+              onChange={(e) => {
+                setPtEnabled(e.target.checked);
+                setError(undefined);
+              }}
+            />
+            <span>Enable for Personal Training (PT)</span>
+          </label>
+          {ptEnabled && (
+            <div>
+              <label className="label" htmlFor="st-pt-rate">
+                PT Rate per Session (₹) *
+              </label>
+              <NumericInput
+                id="st-pt-rate"
+                mode="decimal"
+                required
+                disabled={busy}
+                value={ptRate}
+                onValueChange={(v) => {
+                  setPtRate(v);
+                  setError(undefined);
+                }}
+              />
+            </div>
+          )}
+          {!ptEnabled && staff?.ptEnabled && (
+            <p className="text-xs text-[#6E654E]">
+              Removing from PT hides this staff member from the Receipt Maker dropdown without deactivating or deleting their account.
+            </p>
+          )}
+        </div>
 
         {error && (
           <p className="alert text-xs sm:text-sm" role="alert">

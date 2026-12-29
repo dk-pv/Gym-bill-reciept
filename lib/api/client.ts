@@ -25,6 +25,7 @@ import type {
   MemberStatus,
   PaperWidthMm,
   PaymentMethod,
+  PtStaffOption,
   Quote,
   Receipt,
   ReceiptInput,
@@ -300,6 +301,7 @@ export const api = {
 
   listStaff: (params?: { q?: string; page?: number; pageSize?: number }) =>
     request<StaffPage>(`/admin/staff${q(params ?? {})}`),
+  listBillingPtStaff: () => request<PtStaffOption[]>('/billing/pt-staff'),
   getStaff: (id: string) => request<StaffDetail>(`/admin/staff/${id}`),
   createStaff: (input: CreateStaffInput) =>
     request<StaffMember>('/admin/staff', { method: 'POST', json: input }),

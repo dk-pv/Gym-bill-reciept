@@ -509,6 +509,12 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
             >
               <p className="mb-1 font-semibold uppercase">{item.name}</p>
               <dl className="grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
+                {item.ptStaffName && (
+                  <div className="flex justify-between gap-2 sm:col-span-2">
+                    <dt className="text-[#6E654E]">PT Staff</dt>
+                    <dd className="font-medium">{item.ptStaffName}</dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <dt className="text-[#6E654E]">Sessions</dt>
                   <dd className="font-medium tabular-nums">{item.ptSections}</dd>

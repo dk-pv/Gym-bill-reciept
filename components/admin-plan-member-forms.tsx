@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { api, errorMessage } from '@/lib/api/client';
 import type {
@@ -10,7 +11,7 @@ import type {
   MembershipPlan,
   PaperWidthMm,
 } from '@/lib/api/types';
-import { inr, ptMoney } from '@/lib/format';
+import { inr } from '@/lib/format';
 import { validateDecimalInput, validateIntegerInput } from '@/lib/numeric';
 import { useApi } from '@/lib/use-api';
 import { Icon } from './icon';
@@ -343,7 +344,6 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
   const toast = useToast();
   const [reloadKey, setReloadKey] = useState(0);
   const plans = useApi(() => api.listAdminPlans(true, false), `admin-plans:${reloadKey}`);
-  const settings = useApi(() => api.getSettings(), `admin-pt-settings:${reloadKey}`);
 
   const [editing, setEditing] = useState<MembershipPlan | null>(null);
   const [name, setName] = useState('');
@@ -421,23 +421,20 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
 
   return (
     <div className="space-y-5">
-      {settings.error ? (
-        <p className="alert" role="alert">{settings.error}</p>
-      ) : settings.data ? (
-        <PersonalTrainingConfigCard
-          key={`${settings.data.ptEnabled}:${settings.data.ptRatePerSession}:${settings.data.updatedAt}`}
-          ptEnabled={settings.data.ptEnabled}
-          ptRatePerSession={settings.data.ptRatePerSession}
-          onSaved={() => {
-            setReloadKey((n) => n + 1);
-            onChanged?.();
-          }}
-        />
-      ) : (
-        <div className="rounded-xl border border-[#C9BD96] bg-[#E2DCC7]/40 p-4 text-sm text-[#6E654E]">
-          Loading Personal Training configuration…
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C9BD96] bg-[#E2DCC7]/40 p-4">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <h3 className="text-sm font-semibold text-[#302B27]">
+            Personal Training Staff &amp; Pricing
+          </h3>
+          <p className="text-xs text-[#6E654E]">
+            Personal Training availability and per-session rates are managed per staff member in Staff Management.
+          </p>
         </div>
-      )}
+        <Link href="/admin/staff" className="btn shrink-0 bg-white text-xs font-semibold text-[#302B27]">
+          <Icon name="staff" className="size-3.5" />
+          Manage Staff PT
+        </Link>
+      </div>
 
       <div className="space-y-4">
         <div className="space-y-0.5">
@@ -577,138 +574,5 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
         )}
       </div>
     </div>
-  );
-}
-
-function PersonalTrainingConfigCard({
-  ptEnabled,
-  ptRatePerSession,
-  onSaved,
-}: {
-  ptEnabled: boolean;
-  ptRatePerSession: string;
-  onSaved: () => void;
-}) {
-  const toast = useToast();
-  const [rate, setRate] = useState(Number(ptRatePerSession) > 0 ? ptRatePerSession : '');
-  const [enabled, setEnabled] = useState(ptEnabled);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-
-  const rateCheck = validateDecimalInput(rate, {
-    label: 'Price per session',
-    required: enabled,
-  });
-  const validRate = rateCheck.value !== undefined && !rateCheck.error;
-  const exampleTotal = validRate ? String(Number(rateCheck.value) * 5) : null;
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    if (busy) return;
-    if (rateCheck.error) return setError(rateCheck.error);
-    const trimmed = rateCheck.value;
-    if (enabled && !trimmed) {
-      return setError('Enter a price per session before enabling Personal Training.');
-    }
-    setBusy(true);
-    setError(undefined);
-    try {
-      await api.updatePersonalTrainingSettings({
-        ptEnabled: enabled,
-        ...(trimmed ? { ptRatePerSession: trimmed } : {}),
-      });
-      toast.success('Personal Training settings saved.');
-      onSaved();
-    } catch (err) {
-      const msg = errorMessage(err);
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form
-      onSubmit={save}
-      noValidate
-      className="space-y-3 rounded-xl border border-[#C9BD96] bg-[#E2DCC7]/40 p-4"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-[#302B27]">
-            Personal Training Configuration
-          </h3>
-          <p className="text-xs text-[#6E654E]">
-            Independent billable service. Duration (1–12 months) is informational only and does not affect the total or create a membership plan.
-          </p>
-        </div>
-        <span
-          className={`chip ${
-            enabled && validRate
-              ? 'bg-emerald-100 text-emerald-800'
-              : 'bg-[#E2DCC7] text-[#51463F]'
-          }`}
-        >
-          {enabled && validRate ? 'Active' : enabled ? 'Rate required' : 'Disabled'}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-        <div className="min-w-0 sm:min-w-44 sm:flex-1">
-          <label className="label" htmlFor="pt-rate-per-session">
-            Price per Session (₹) *
-          </label>
-          <NumericInput
-            id="pt-rate-per-session"
-            mode="decimal"
-            value={rate}
-            onValueChange={(v) => {
-              setRate(v);
-              setError(undefined);
-            }}
-          />
-        </div>
-        <div className="shrink-0">
-          <label className="flex min-h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#DDD6C5] bg-white px-3 text-sm font-medium text-[#302B27]">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => {
-                setEnabled(e.target.checked);
-                setError(undefined);
-              }}
-            />
-            Enable Personal Training
-          </label>
-        </div>
-        <div className="w-full sm:w-auto sm:shrink-0">
-          <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-            <Icon name="save" className="size-4" />
-            {busy ? 'Saving…' : 'Save settings'}
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#51463F] tabular-nums">
-        <span>
-          Current rate:{' '}
-          <strong>
-            {Number(ptRatePerSession) > 0 ? `${ptMoney(ptRatePerSession)} / session` : 'Not set'}
-          </strong>
-        </span>
-        {exampleTotal && (
-          <span>
-            Example: 5 sessions &times; {ptMoney(rate.trim())} ={' '}
-            <strong>{ptMoney(exampleTotal)}</strong>
-          </span>
-        )}
-      </div>
-      {error && (
-        <p className="alert" role="alert">
-          {error}
-        </p>
-      )}
-    </form>
   );
 }
