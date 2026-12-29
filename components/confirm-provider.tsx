@@ -2,6 +2,7 @@
 
 import { createContext, use, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { errorMessage } from '@/lib/api/client';
+import { Icon } from './icon';
 import { useToast } from './toast-provider';
 
 export interface ConfirmOptions {
@@ -30,6 +31,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   const toast = useToast();
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const [busy, setBusy] = useState(false);
+  const acceptLockRef = useRef(false);
   const [error, setError] = useState<string>();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -59,13 +61,14 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function accept() {
-    if (busy || !pending) return;
+    if (acceptLockRef.current || busy || !pending) return;
     if (!pending.onConfirm) {
       const { resolve } = pending;
       setPending(null);
       resolve(true);
       return;
     }
+    acceptLockRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -79,6 +82,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
       setError(msg);
       toast.error(msg);
     } finally {
+      acceptLockRef.current = false;
       setBusy(false);
     }
   }
@@ -128,6 +132,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                     : 'btn-primary w-full sm:w-auto'
                 }
               >
+                {busy && <Icon name="spinner" className="size-4 animate-spin" />}
                 {busy ? 'Please wait…' : (pending.confirmLabel ?? 'Confirm')}
               </button>
             </div>

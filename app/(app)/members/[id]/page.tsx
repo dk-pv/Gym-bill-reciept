@@ -66,7 +66,7 @@ function MemberDetailInner() {
     admin && id ? `member:${id}:${refreshKey}` : '',
   );
 
-  if (authLoading) return <p className="text-sm text-slate-500">Loading…</p>;
+  if (authLoading) return <DetailSkeleton />;
 
   if (!admin) {
     return (

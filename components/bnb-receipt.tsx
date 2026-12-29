@@ -19,7 +19,7 @@ const CARD_LABELS = {
 /** The receipt fonts, served by the API (the same files the PDF embeds). */
 function fontCss(mixcase: boolean) {
   const face = (family: string, key: string, range = '') =>
-    `@font-face{font-family:'${family}';src:url('${API_URL}/fonts/${key}');font-display:block;${range && `unicode-range:${range}`}}`;
+    `@font-face{font-family:'${family}';src:url('${API_URL}/fonts/${key}');font-display:swap;${range && `unicode-range:${range}`}}`;
   return [
     mixcase && face('Mixcase', 'mixcase'),
     face('BNB Noto Sans', 'noto-sans'),

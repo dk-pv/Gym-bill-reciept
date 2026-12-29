@@ -3,7 +3,7 @@
 import { CatalogueManager } from '@/components/admin-forms';
 import { useAuth } from '@/components/auth-provider';
 import { Icon } from '@/components/icon';
-import { ListSkeleton } from '@/components/skeletons';
+import { CatalogueSkeleton } from '@/components/skeletons';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/use-api';
 
@@ -14,7 +14,7 @@ export default function ProductsPage() {
     admin ? 'products-settings' : '',
   );
 
-  if (authLoading) return <ListSkeleton />;
+  if (authLoading) return <CatalogueSkeleton />;
 
   if (!admin) {
     return (
@@ -40,7 +40,21 @@ export default function ProductsPage() {
     );
   }
 
-  if (!settings.data) return <ListSkeleton />;
+  if (!settings.data) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-xl font-semibold text-[#302B27]">Products</h1>
+          <p className="text-xs text-[#6E654E]">
+            Physical products sold independently or alongside memberships. Fixed prices are enforced on the server.
+          </p>
+        </div>
+        <div className="card">
+          <CatalogueSkeleton />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

@@ -307,7 +307,7 @@ export interface Member {
   address: string | null;
   membershipPlanId: string | null;
   membershipPlanName: string | null;
-  membershipPlan?: MembershipPlan | null;
+  membershipPlan?: Pick<MembershipPlan, 'id' | 'name'> | null;
   membershipStartDate: string | null;
   membershipExpiryDate: string | null;
   status: MemberStatus;
@@ -334,7 +334,8 @@ export interface MembershipHistoryItem {
   createdAt: string;
 }
 
-export interface MemberDetail extends Member {
+export interface MemberDetail extends Omit<Member, 'membershipPlan'> {
+  membershipPlan?: MembershipPlan | null;
   upcomingMemberships?: UpcomingMembership[];
   history: MembershipHistoryItem[];
   receipts: ReceiptSummary[];

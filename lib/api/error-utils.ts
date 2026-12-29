@@ -15,6 +15,25 @@ export class ApiError extends Error {
   }
 }
 
+/** Raised when a caller explicitly cancels an in-flight request via AbortSignal. */
+export class RequestAbortedError extends Error {
+  constructor() {
+    super('Request cancelled.');
+    this.name = 'AbortError';
+  }
+}
+
+/** True for caller-initiated cancellations (distinct from network timeouts). */
+export function isAbortError(e: unknown): boolean {
+  if (e instanceof RequestAbortedError) return true;
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    'name' in e &&
+    (e as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 const INTERNAL_ERROR_PATTERN =
   /(Unexpected token|JSON\.parse|SyntaxError|TypeError:|ReferenceError:|Failed to fetch|Load failed|NetworkError|SELECT\s+|INSERT\s+|UPDATE\s+|DELETE\s+|prisma|postgres|postgresql:\/\/|\sat\s+\S+\s*\()/i;
 
@@ -62,6 +81,7 @@ export function resolveHttpErrorMessage(
 
 /** Converts any thrown value into a safe user-facing error message. */
 export function errorMessage(e: unknown): string {
+  if (isAbortError(e)) return '';
   if (e instanceof ApiError) return e.message;
   if (e instanceof Error) {
     const msg = e.message?.trim() ?? '';

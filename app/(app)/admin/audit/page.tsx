@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
-import { ListSkeleton } from '@/components/skeletons';
+import { ListSkeleton, UpdatingIndicator } from '@/components/skeletons';
 import { api } from '@/lib/api/client';
 import { receiptDate, receiptTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
@@ -56,9 +56,9 @@ export default function AuditLogPage() {
   const [page, setPage] = useState(1);
 
   const list = useApi(
-    () =>
+    (signal) =>
       isAdmin
-        ? api.listAuditLogs({ action: action || undefined, page, pageSize: 30 })
+        ? api.listAuditLogs({ action: action || undefined, page, pageSize: 30 }, { signal })
         : Promise.resolve(null),
     isAdmin ? `audit:${action}:${page}` : '',
   );
@@ -139,8 +139,11 @@ export default function AuditLogPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[#6E654E]">
-            <span>
-              Page {list.data.page} of {list.data.totalPages} · {list.data.total} event(s)
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                Page {list.data.page} of {list.data.totalPages} · {list.data.total} event(s)
+              </span>
+              {list.loading && <UpdatingIndicator />}
             </span>
             <div className="flex gap-2">
               <button

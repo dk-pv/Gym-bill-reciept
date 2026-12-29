@@ -6,8 +6,6 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useAuth } from '@/components/auth-provider';
-import { BusinessDetailsForm, CatalogueManager, ReceiptDesignForm } from '@/components/admin-forms';
-import { PaperSettingsForm } from '@/components/admin-plan-member-forms';
 import { BnbReceipt, LiveIstDateTime, useMixcase } from '@/components/bnb-receipt';
 import { useConfirm } from '@/components/confirm-provider';
 import { Icon, type IconName } from '@/components/icon';
@@ -15,7 +13,25 @@ import { MemberDetailsFields } from '@/components/member-selector';
 import { NumericInput } from '@/components/numeric-input';
 import { ReceiptActions } from '@/components/receipt-actions';
 import { validateDecimalInput, validateIntegerInput } from '@/lib/numeric';
-import { ReceiptMakerSkeleton } from '@/components/skeletons';
+import { PanelRowSkeleton, ReceiptMakerSkeleton } from '@/components/skeletons';
+
+const PanelFormLoading = () => <PanelRowSkeleton rows={3} />;
+const BusinessDetailsForm = dynamic(
+  () => import('@/components/admin-forms').then((m) => m.BusinessDetailsForm),
+  { ssr: false, loading: PanelFormLoading },
+);
+const CatalogueManager = dynamic(
+  () => import('@/components/admin-forms').then((m) => m.CatalogueManager),
+  { ssr: false, loading: PanelFormLoading },
+);
+const ReceiptDesignForm = dynamic(
+  () => import('@/components/admin-forms').then((m) => m.ReceiptDesignForm),
+  { ssr: false, loading: PanelFormLoading },
+);
+const PaperSettingsForm = dynamic(
+  () => import('@/components/admin-plan-member-forms').then((m) => m.PaperSettingsForm),
+  { ssr: false, loading: PanelFormLoading },
+);
 
 const BillingMemberModal = dynamic(
   () => import('@/components/member-form-modal').then((m) => m.BillingMemberModal),
@@ -57,6 +73,7 @@ import {
 import { previewSequentialSchedule, resolveScheduleAnchorYmd, todayIst } from '@/lib/membership';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
+import { perfMark, perfMeasure } from '@/lib/perf';
 
 const MONEY = /^\d{1,10}(\.\d{1,2})?$/;
 const optional = (s: string) => s.trim() || undefined;
@@ -256,27 +273,30 @@ export default function ReceiptMaker() {
   const memberIdParam = searchParams.get('memberId');
   const [run, setRun] = useState(0);
   const catalogue = useApi(
-    () => (user ? api.listCatalogue() : Promise.resolve(null)),
+    (signal) => (user ? api.listCatalogue(false, { signal }) : Promise.resolve(null)),
     user ? 'catalogue' : '',
   );
   const plans = useApi(
-    () => (user ? api.listPlans() : Promise.resolve(null)),
+    (signal) => (user ? api.listPlans({ signal }) : Promise.resolve(null)),
     user ? 'plans' : '',
   );
   const settings = useApi(
-    () => (user ? api.getSettings() : Promise.resolve(null)),
+    (signal) => (user ? api.getSettings({ signal }) : Promise.resolve(null)),
     user ? 'settings' : '',
   );
   const ptStaff = useApi(
-    () => (user ? api.listBillingPtStaff() : Promise.resolve(null)),
+    (signal) => (user ? api.listBillingPtStaff({ signal }) : Promise.resolve(null)),
     user ? 'billing-pt-staff' : '',
   );
   const original = useApi<Receipt | null>(
-    () => (user && reissueId ? api.getReceipt(reissueId) : Promise.resolve(null)),
+    (signal) => (user && reissueId ? api.getReceipt(reissueId, { signal }) : Promise.resolve(null)),
     user ? `original:${reissueId}` : '',
   );
   const prefillMember = useApi<MemberDetail | null>(
-    () => (admin && memberIdParam && !reissueId ? api.getMember(memberIdParam) : Promise.resolve(null)),
+    (signal) =>
+      admin && memberIdParam && !reissueId
+        ? api.getMember(memberIdParam, { signal })
+        : Promise.resolve(null),
     admin && memberIdParam && !reissueId ? `prefill-member:${memberIdParam}` : '',
   );
 
@@ -366,6 +386,8 @@ function Editor({
   const toast = useToast();
   const askConfirm = useConfirm();
   const [manageProducts, setManageProducts] = useState(false);
+  const [businessOpen, setBusinessOpen] = useState(false);
+  const [designOpen, setDesignOpen] = useState(false);
   const [createMemberOpen, setCreateMemberOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
   const [productsOpen, setProductsOpen] = useState(() => catalogue.length === 0 && plans.length === 0);
@@ -403,6 +425,12 @@ function Editor({
   const [draftIssuedAt] = useState(() => new Date().toISOString());
   const asideRef = useRef<HTMLElement>(null);
   const mixcase = useMixcase();
+
+  useEffect(() => {
+    perfMark('receipt-maker-interactive');
+    perfMeasure('login-to-receipt-maker', 'login-submit', 'receipt-maker-interactive');
+    perfMeasure('init-to-receipt-maker', 'app-init', 'receipt-maker-interactive');
+  }, []);
 
   const set = <K extends keyof Form>(field: K) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [field]: e.target.value }));
@@ -625,7 +653,10 @@ function Editor({
       ? JSON.stringify(quoteInput)
       : '';
   const debounced = useDebounced(quoteKey, 200);
-  const quote = useApi(() => (debounced ? api.quote(JSON.parse(debounced)) : Promise.resolve(null)), debounced);
+  const quote = useApi(
+    (signal) => (debounced ? api.quote(JSON.parse(debounced), { signal }) : Promise.resolve(null)),
+    debounced,
+  );
   const shown = quote.data ?? null;
   const fresh = debounced === quoteKey && !quote.loading && !quote.error;
 
@@ -647,28 +678,36 @@ function Editor({
   const upiMissing = upi && !!upiIdProblem(form.upiId);
   const itemsError = quote.error && !discountError ? quote.error : undefined;
 
-  const pricesChanged = !!shown?.lines.some((l) => {
-    if (l.itemType === 'PERSONAL_TRAINING') {
-      if (!l.ptStaffId) return false;
-      const staff = ptStaffById.get(l.ptStaffId);
-      if (!staff) return true;
-      return (
-        Number(staff.ptRatePerSession) !== Number(l.ptRatePerSection ?? 0) ||
-        (!!l.ptStaffName && staff.fullName !== l.ptStaffName)
-      );
-    }
-    if (!l.catalogueItemId) return false;
+  const ptPricesChanged = !!shown?.lines.some((l) => {
+    if (l.itemType !== 'PERSONAL_TRAINING' || !l.ptStaffId) return false;
+    const staff = ptStaffById.get(l.ptStaffId);
+    if (!staff) return true;
+    return (
+      Number(staff.ptRatePerSession) !== Number(l.ptRatePerSection ?? 0) ||
+      (!!l.ptStaffName && staff.fullName !== l.ptStaffName)
+    );
+  });
+  const cataloguePricesChanged = !!shown?.lines.some((l) => {
+    if (l.itemType === 'PERSONAL_TRAINING' || !l.catalogueItemId) return false;
     const item = byId.get(l.catalogueItemId);
     if (!item || item.membershipPlan?.pricingType === 'VARIABLE') return false;
     return Number(item.price) !== Number(l.unitPrice);
   });
   useEffect(() => {
-    if (pricesChanged) {
+    if (cataloguePricesChanged) {
       onPricesChanged();
       onSettingsChanged();
+    }
+    if (ptPricesChanged) {
       onPtStaffChanged();
     }
-  }, [pricesChanged, onPricesChanged, onSettingsChanged, onPtStaffChanged]);
+  }, [
+    cataloguePricesChanged,
+    ptPricesChanged,
+    onPricesChanged,
+    onSettingsChanged,
+    onPtStaffChanged,
+  ]);
 
   useEffect(() => {
     const formEl = formRef.current!;
@@ -686,10 +725,12 @@ function Editor({
     const place = () => {
       const headerHeight = header?.getBoundingClientRect().height ?? (admin ? 104 : 60);
       const headerOffset = Math.ceil(headerHeight) + 12;
-      aside.style.top = `${Math.min(headerOffset, window.innerHeight - aside.offsetHeight - 16)}px`;
+      // Keep aside anchored below the sticky header (never negative top on 1280x720 / 1366x768 laptops);
+      // tall receipts scroll cleanly inside the right column beneath the pinned toolbar.
+      aside.style.top = `${headerOffset}px`;
+      aside.style.setProperty('--aside-top', `${headerOffset}px`);
     };
     const resized = new ResizeObserver(place);
-    resized.observe(aside);
     if (header) resized.observe(header);
     window.addEventListener('resize', place);
     place();
@@ -1059,7 +1100,8 @@ function Editor({
   const methodLabel = PAYMENT_METHODS.find((m) => m.value === form.paymentMethod)?.label ?? '';
   const current = fresh ? shown : null;
   const canSubmitSave = !busy && !saved;
-  const saveLabel = busy && !confirm ? 'Saving…' : 'Save Receipt';
+  const saveLabel = busy && !confirm ? 'Checking totals…' : 'Save Receipt';
+  const quoteUpdating = !saved && quote.loading && form.lines.length > 0 && !ptError && !firstCustomError && !firstQuantityError;
 
   useEffect(() => {
     if (view !== 'preview') return;
@@ -1116,14 +1158,17 @@ function Editor({
       className="btn-primary min-h-10 min-w-0 flex-1 whitespace-nowrap px-3 py-1.5 text-[11px] font-semibold sm:text-xs xl:min-h-9 xl:flex-none xl:shrink-0 xl:px-2.5 xl:text-xs"
       disabled={!canSubmitSave}
     >
-      <Icon name="save" className="size-3.5 shrink-0" />
+      <Icon
+        name={busy && !confirm ? 'spinner' : 'save'}
+        className={busy && !confirm ? 'size-3.5 shrink-0 animate-spin' : 'size-3.5 shrink-0'}
+      />
       <span className="truncate">{saveLabel}</span>
     </button>
   );
 
   const previewPanel = (
     <>
-      <div className={`card p-2.5 lg:sticky lg:z-10 ${admin ? 'lg:top-28' : 'lg:top-18'}`}>
+      <div className="card p-2.5 lg:sticky lg:top-0 lg:z-10">
         <ReceiptActions
           r={saved}
           oneRow
@@ -1176,6 +1221,12 @@ function Editor({
         aria-label="Receipt Preview"
         className="preview-stage overflow-x-auto rounded-2xl border border-[#DDD6C5] bg-stage px-2.5 py-4 sm:px-6 sm:py-6"
       >
+        {quoteUpdating && (
+          <p className="mb-3 flex items-center justify-center gap-1.5 text-center text-xs font-medium text-[#51463F]" role="status">
+            <Icon name="spinner" className="size-3.5 animate-spin" />
+            Updating totals…
+          </p>
+        )}
         {saved && (
           <p className="mb-4 flex items-center justify-center gap-2 text-center text-xs font-medium text-[#51463F]">
             <span className="size-2 shrink-0 rounded-full bg-emerald-600" aria-hidden="true" />
@@ -2026,17 +2077,21 @@ function Editor({
           title="Business Details"
           summary={issuer.businessName}
           badge={admin ? 'Admin' : 'Locked'}
+          open={businessOpen}
+          onToggle={setBusinessOpen}
         >
           {admin ? (
-            <div className="sm:col-span-2">
-              <BusinessDetailsForm
-                settings={settings}
-                onSaved={() => {
-                  onSettingsChanged();
-                  quote.reload();
-                }}
-              />
-            </div>
+            businessOpen && (
+              <div className="sm:col-span-2">
+                <BusinessDetailsForm
+                  settings={settings}
+                  onSaved={() => {
+                    onSettingsChanged();
+                    quote.reload();
+                  }}
+                />
+              </div>
+            )
           ) : (
             <dl className="contents">
               <Locked label="Business Name">{issuer.businessName}</Locked>
@@ -2061,26 +2116,30 @@ function Editor({
           title="Receipt Design"
           summary={`${(saved ?? draft).paperWidthMm ?? 100} mm thermal`}
           badge={admin ? 'Admin' : 'Fixed'}
+          open={designOpen}
+          onToggle={setDesignOpen}
         >
           {admin ? (
-            <div className="space-y-6 sm:col-span-2">
-              <PaperSettingsForm
-                settings={settings}
-                onSaved={() => {
-                  onSettingsChanged();
-                  quote.reload();
-                }}
-              />
-              <div className="border-t border-[#EEE9DC] pt-4">
-                <ReceiptDesignForm
+            designOpen && (
+              <div className="space-y-6 sm:col-span-2">
+                <PaperSettingsForm
                   settings={settings}
                   onSaved={() => {
                     onSettingsChanged();
                     quote.reload();
                   }}
                 />
+                <div className="border-t border-[#EEE9DC] pt-4">
+                  <ReceiptDesignForm
+                    settings={settings}
+                    onSaved={() => {
+                      onSettingsChanged();
+                      quote.reload();
+                    }}
+                  />
+                </div>
               </div>
-            </div>
+            )
           ) : (
             <dl className="contents">
               <Locked label="Template">BAR N BOX</Locked>
@@ -2098,7 +2157,10 @@ function Editor({
       </div>
 
       {/* Desktop side-by-side Receipt Preview & Actions */}
-      <aside ref={asideRef} className="hidden min-w-0 flex-col gap-3 lg:sticky lg:flex">
+      <aside
+        ref={asideRef}
+        className="hidden min-w-0 flex-col gap-3 lg:sticky lg:flex lg:max-h-[calc(100dvh-var(--aside-top,7rem)-1rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-0.5"
+      >
         {previewPanel}
       </aside>
 
@@ -2108,7 +2170,7 @@ function Editor({
           role="dialog"
           aria-modal="true"
           aria-label="Receipt Preview"
-          className="fixed inset-0 z-40 flex flex-col bg-[#F1F0E9] lg:hidden print:static print:block"
+          className="fixed inset-0 z-40 flex flex-col overscroll-contain bg-[#F1F0E9] lg:hidden print:static print:block"
         >
           <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-[#DDD6C5] bg-[#E2DCC7] pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] print:hidden">
             <button
@@ -2160,8 +2222,11 @@ function Editor({
             className="btn-primary min-h-11 shrink-0 px-3.5 py-2 text-xs font-semibold"
             disabled={!canSubmitSave}
           >
-            <Icon name="save" className="size-4" />
-            <span>{saved ? 'Saved' : busy && !confirm ? 'Saving…' : 'Save'}</span>
+            <Icon
+              name={busy && !confirm ? 'spinner' : 'save'}
+              className={busy && !confirm ? 'size-4 animate-spin' : 'size-4'}
+            />
+            <span>{saved ? 'Saved' : busy && !confirm ? 'Checking…' : 'Save'}</span>
           </button>
         </div>
       </div>
@@ -2242,6 +2307,7 @@ function Editor({
                 Cancel
               </button>
               <button type="button" className="btn-primary w-full sm:w-auto" disabled={busy || short} onClick={save} autoFocus>
+                {busy && <Icon name="spinner" className="size-4 animate-spin" />}
                 {busy ? 'Saving…' : 'Confirm and Save'}
               </button>
             </div>
@@ -2328,7 +2394,7 @@ function RecentReceipts({ refresh }: { refresh?: string }) {
 }
 
 function RecentList({ refresh }: { refresh?: string }) {
-  const list = useApi(() => api.listReceipts(20), `recent:${refresh}`);
+  const list = useApi((signal) => api.listReceipts(20, { signal }), `recent:${refresh}`);
   if (list.error) {
     return (
       <div className="alert space-y-2 sm:col-span-2" role="alert">
@@ -2337,7 +2403,7 @@ function RecentList({ refresh }: { refresh?: string }) {
       </div>
     );
   }
-  if (!list.data) return <p className="text-sm text-[#6E654E] sm:col-span-2">Loading…</p>;
+  if (!list.data) return <PanelRowSkeleton rows={4} />;
   const { data, total } = list.data;
   if (!data.length) return <p className="text-sm text-[#6E654E] sm:col-span-2">No receipts yet.</p>;
   return (
@@ -2379,10 +2445,21 @@ function RecentRow({ r }: { r: ReceiptSummary }) {
 
 function RecentDetail({ id }: { id: string }) {
   const { user, isAdmin } = useAuth();
-  const receipt = useApi(() => api.getReceipt(id), `recent-receipt:${id}`);
+  const receipt = useApi((signal) => api.getReceipt(id, { signal }), `recent-receipt:${id}`);
   if (receipt.error) return <p className="alert mx-3 mb-3" role="alert">{receipt.error}</p>;
   const r = receipt.data;
-  if (!r) return <p className="px-3 pb-3 text-sm text-[#6E654E]">Loading…</p>;
+  if (!r) {
+    return (
+      <div className="space-y-2 border-t border-[#EEE9DC] bg-[#F1F0E9]/50 px-3 py-3" role="status" aria-label="Loading receipt">
+        <div className="flex flex-wrap gap-2">
+          <div className="skeleton h-9 w-28 rounded-lg" />
+          <div className="skeleton h-9 w-20 rounded-lg" />
+          <div className="skeleton h-9 w-24 rounded-lg" />
+        </div>
+        <div className="skeleton h-4 w-32" />
+      </div>
+    );
+  }
   const canEdit = isAdmin || (!!user && r.createdByAdminId === user.id);
   return (
     <div className="space-y-2 border-t border-[#EEE9DC] bg-[#F1F0E9]/50 px-3 py-3">

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, errorMessage } from '@/lib/api/client';
 import type {
   DurationUnit,
@@ -16,6 +16,7 @@ import { validateDecimalInput, validateIntegerInput } from '@/lib/numeric';
 import { useApi } from '@/lib/use-api';
 import { Icon } from './icon';
 import { NumericInput } from './numeric-input';
+import { PlanTableSkeleton } from './skeletons';
 import { useToast } from './toast-provider';
 
 const DURATION_UNITS: { value: DurationUnit; label: string }[] = [
@@ -64,10 +65,12 @@ function PaperSettingsFormInner({
   const toast = useToast();
   const [width, setWidth] = useState<PaperWidthMm>(settings.paperWidthMm || 100);
   const [busy, setBusy] = useState(false);
+  const paperLockRef = useRef(false);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (paperLockRef.current || busy) return;
+    paperLockRef.current = true;
     setBusy(true);
     try {
       const updated = await api.updatePaperWidth(width);
@@ -76,6 +79,7 @@ function PaperSettingsFormInner({
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
+      paperLockRef.current = false;
       setBusy(false);
     }
   }
@@ -107,7 +111,7 @@ function PaperSettingsFormInner({
       </div>
       <div className="flex justify-end">
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-          <Icon name="save" />
+          <Icon name={busy ? 'spinner' : 'save'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
           {busy ? 'Saving…' : 'Save paper width'}
         </button>
       </div>
@@ -165,6 +169,7 @@ function MemberIdConfigFormInner({
   const [yearMode, setYearMode] = useState<MemberIdYearMode>(settings.memberIdYearMode || 'NONE');
   const [touched, setTouched] = useState({ digits: false, start: false });
   const [busy, setBusy] = useState(false);
+  const idLockRef = useRef(false);
 
   const digitsCheck = validateIntegerInput(digitsText, {
     label: 'Number of digits',
@@ -187,22 +192,25 @@ function MemberIdConfigFormInner({
 
   const previewKey = cfgValid ? JSON.stringify(previewCfg) : '';
   const preview = useApi(
-    () =>
+    (signal) =>
       cfgValid
-        ? api.previewMemberId({
-            prefix: previewCfg.memberIdPrefix,
-            separator: previewCfg.memberIdSeparator,
-            digits: previewCfg.memberIdDigits,
-            startNumber: previewCfg.memberIdStartNumber,
-            yearMode: previewCfg.memberIdYearMode,
-          })
+        ? api.previewMemberId(
+            {
+              prefix: previewCfg.memberIdPrefix,
+              separator: previewCfg.memberIdSeparator,
+              digits: previewCfg.memberIdDigits,
+              startNumber: previewCfg.memberIdStartNumber,
+              yearMode: previewCfg.memberIdYearMode,
+            },
+            { signal },
+          )
         : Promise.resolve(null),
     previewKey ? `member-id-preview:${previewKey}` : '',
   );
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (idLockRef.current || busy) return;
     setTouched({ digits: true, start: true });
     const nextPrefix = prefix.trim().toUpperCase();
     if (!/^[A-Z0-9]{1,12}$/.test(nextPrefix)) {
@@ -211,6 +219,7 @@ function MemberIdConfigFormInner({
     if (digitsCheck.error) return toast.warning(digitsCheck.error);
     if (startCheck.error) return toast.warning(startCheck.error);
 
+    idLockRef.current = true;
     setBusy(true);
     try {
       const updated = await api.updateMemberIdConfig({
@@ -225,6 +234,7 @@ function MemberIdConfigFormInner({
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
+      idLockRef.current = false;
       setBusy(false);
     }
   }
@@ -332,7 +342,7 @@ function MemberIdConfigFormInner({
 
       <div className="flex justify-end">
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-          <Icon name="save" />
+          <Icon name={busy ? 'spinner' : 'save'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
           {busy ? 'Saving…' : 'Save ID format'}
         </button>
       </div>
@@ -351,6 +361,7 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
   const [durationUnit, setDurationUnit] = useState<DurationUnit>('MONTHS');
   const [price, setPrice] = useState('');
   const [busy, setBusy] = useState(false);
+  const planLockRef = useRef(false);
   const [error, setError] = useState<string>();
 
   function resetForm() {
@@ -373,7 +384,7 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
 
   async function savePlan(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (planLockRef.current || busy) return;
     const trimmedName = name.trim();
     if (!trimmedName) return setError('Plan name is required.');
     const priceCheck = validateDecimalInput(price, { label: 'Price' });
@@ -385,6 +396,7 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
     });
     if (durCheck.error) return setError(durCheck.error);
 
+    planLockRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -410,6 +422,7 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
       setError(msg);
       toast.error(msg);
     } finally {
+      planLockRef.current = false;
       setBusy(false);
     }
   }
@@ -497,16 +510,24 @@ export function MembershipPlansManager({ onChanged }: { onChanged?: () => void }
               </button>
             )}
             <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-              <Icon name={editing ? 'save' : 'plus'} />
-              {busy ? 'Saving…' : editing ? 'Update Plan' : 'Create Plan'}
+              <Icon
+                name={busy ? 'spinner' : editing ? 'save' : 'plus'}
+                className={busy ? 'size-4 animate-spin' : 'size-4'}
+              />
+              {busy ? (editing ? 'Updating…' : 'Creating…') : editing ? 'Update Plan' : 'Create Plan'}
             </button>
           </div>
         </form>
 
         {plans.error ? (
-          <p className="alert" role="alert">{plans.error}</p>
+          <div className="alert flex flex-wrap items-center justify-between gap-2" role="alert">
+            <span>{plans.error}</span>
+            <button type="button" className="btn min-h-8 px-2.5 py-1 text-xs" onClick={plans.reload}>
+              Retry
+            </button>
+          </div>
         ) : !plans.data ? (
-          <p className="text-sm text-[#6E654E]">Loading plans…</p>
+          <PlanTableSkeleton />
         ) : visiblePlans.length === 0 ? (
           <p className="rounded-lg border border-[#DDD6C5] px-4 py-6 text-center text-sm text-[#6E654E]">
             No membership plans found.

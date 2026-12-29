@@ -1,5 +1,5 @@
-import { ListSkeleton } from '@/components/skeletons';
+import { StaffListSkeleton } from '@/components/skeletons';
 
 export default function StaffListLoading() {
-  return <ListSkeleton />;
+  return <StaffListSkeleton />;
 }

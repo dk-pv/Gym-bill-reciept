@@ -5,7 +5,7 @@ import { useAuth } from '@/components/auth-provider';
 import { useConfirm } from '@/components/confirm-provider';
 import { CountryCodePhoneInput } from '@/components/country-code-phone-input';
 import { Icon } from '@/components/icon';
-import { ListSkeleton } from '@/components/skeletons';
+import { StaffListSkeleton } from '@/components/skeletons';
 import { useToast } from '@/components/toast-provider';
 import { api, errorMessage } from '@/lib/api/client';
 import type { AdminAccount } from '@/lib/api/types';
@@ -96,14 +96,14 @@ export function AdminManagement() {
           </button>
         </div>
       ) : !list.data ? (
-        <ListSkeleton />
+        <StaffListSkeleton rows={3} />
       ) : admins.length === 0 ? (
         <div className="rounded-lg border border-[#DDD6C5] bg-[#F1F0E9]/40 py-8 text-center text-sm text-[#6E654E]">
           No admin accounts found.
         </div>
       ) : (
         <>
-          <div className="hidden overflow-hidden rounded-xl border border-[#DDD6C5] md:block">
+          <div className="hidden overflow-hidden rounded-xl border border-[#DDD6C5] lg:block">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
@@ -192,7 +192,7 @@ export function AdminManagement() {
             </div>
           </div>
 
-          <div className="space-y-3 md:hidden">
+          <div className="space-y-3 lg:hidden">
             {admins.map((a) => {
               const isSelf = a.id === user?.id;
               const isLastActive = a.active && activeCount <= 1;
@@ -319,6 +319,7 @@ function AdminFormModal({
   const [showPassword, setShowPassword] = useState(false);
   const [active, setActive] = useState(account?.active ?? true);
   const [busy, setBusy] = useState(false);
+  const lockRef = useRef(false);
   const [error, setError] = useState<string>();
 
   const statusLocked = isSelf || isLastActive;
@@ -329,7 +330,7 @@ function AdminFormModal({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (lockRef.current || busy) return;
     setError(undefined);
     const trimmedName = fullName.trim();
     const normalizedEmail = email.trim().toLowerCase();
@@ -350,6 +351,7 @@ function AdminFormModal({
       }
     }
 
+    lockRef.current = true;
     setBusy(true);
     try {
       if (account) {
@@ -374,6 +376,7 @@ function AdminFormModal({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      lockRef.current = false;
       setBusy(false);
     }
   }
@@ -527,8 +530,8 @@ function AdminFormModal({
             Cancel
           </button>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-            <Icon name="save" />
-            {busy ? 'Saving…' : account ? 'Save Changes' : 'Create Admin'}
+            <Icon name={busy ? 'spinner' : 'save'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
+            {busy ? (account ? 'Updating…' : 'Creating…') : account ? 'Save Changes' : 'Create Admin'}
           </button>
         </div>
       </form>
@@ -552,6 +555,7 @@ function ResetAdminPasswordModal({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const lockRef = useRef(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -560,7 +564,7 @@ function ResetAdminPasswordModal({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (lockRef.current || busy) return;
     setError(undefined);
     if (!STRONG_PASSWORD_PATTERN.test(password)) {
       return setError(PASSWORD_HINT);
@@ -568,6 +572,7 @@ function ResetAdminPasswordModal({
     if (password !== confirmPassword) {
       return setError('Passwords do not match.');
     }
+    lockRef.current = true;
     setBusy(true);
     try {
       await api.resetAdminPassword(account.id, password, confirmPassword);
@@ -576,6 +581,7 @@ function ResetAdminPasswordModal({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      lockRef.current = false;
       setBusy(false);
     }
   }
@@ -650,7 +656,7 @@ function ResetAdminPasswordModal({
             Cancel
           </button>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-            <Icon name="save" />
+            <Icon name={busy ? 'spinner' : 'save'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
             {busy ? 'Resetting…' : 'Reset Password'}
           </button>
         </div>

@@ -1,21 +1,33 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useRef } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { Icon } from '@/components/icon';
 import { SavedReceiptsSection } from '@/components/saved-receipts-section';
-import { DetailSkeleton } from '@/components/skeletons';
+import { DashboardSkeleton, UpdatingIndicator } from '@/components/skeletons';
 import { api } from '@/lib/api/client';
+import { perfMark, perfMeasure } from '@/lib/perf';
 import { useApi } from '@/lib/use-api';
 
 export default function DashboardPage() {
   const { admin, loading: authLoading, openLogin } = useAuth();
   const dashboard = useApi(
-    () => (admin ? api.getAdminDashboard() : Promise.resolve(null)),
+    (signal) => (admin ? api.getAdminDashboard({ signal }) : Promise.resolve(null)),
     admin ? `dashboard:${admin.id}` : '',
   );
+  const measuredRef = useRef(false);
 
-  if (authLoading) return <DetailSkeleton />;
+  useEffect(() => {
+    if (dashboard.data && !measuredRef.current) {
+      measuredRef.current = true;
+      perfMark('app-first-usable');
+      perfMeasure('login-to-dashboard-usable', 'login-submit', 'app-first-usable');
+      perfMeasure('init-to-dashboard-usable', 'app-init', 'app-first-usable');
+    }
+  }, [dashboard.data]);
+
+  if (authLoading) return <DashboardSkeleton />;
 
   if (!admin) {
     return (
@@ -41,7 +53,8 @@ export default function DashboardPage() {
             All receipt counts and dates follow Asia/Kolkata (IST).
           </p>
         </div>
-        <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap">
+        <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+          {dashboard.loading && d && <UpdatingIndicator label="Refreshing…" />}
           <Link href="/" className="btn-primary min-h-10 sm:flex-none">
             <Icon name="plus" />
             Create Receipt
@@ -70,9 +83,15 @@ export default function DashboardPage() {
             <p className="text-xs font-medium tracking-wide text-[#6E654E] uppercase">
               Total Receipts
             </p>
-            <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
-              {d ? d.totalReceipts : '…'}
-            </p>
+            <div className="flex min-h-9 items-center">
+              {d ? (
+                <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
+                  {d.totalReceipts}
+                </p>
+              ) : (
+                <div className="skeleton h-8 w-16" aria-label="Loading" />
+              )}
+            </div>
             <p className="text-xs text-[#6E654E]">Saved receipts</p>
           </div>
 
@@ -80,9 +99,15 @@ export default function DashboardPage() {
             <p className="text-xs font-medium tracking-wide text-[#6E654E] uppercase">
               Active Staff
             </p>
-            <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
-              {d ? d.activeStaff : '…'}
-            </p>
+            <div className="flex min-h-9 items-center">
+              {d ? (
+                <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
+                  {d.activeStaff}
+                </p>
+              ) : (
+                <div className="skeleton h-8 w-12" aria-label="Loading" />
+              )}
+            </div>
             <p className="text-xs text-[#6E654E]">
               <Link href="/admin/staff" className="underline underline-offset-2 hover:text-[#302B27]">
                 View staff
@@ -94,9 +119,15 @@ export default function DashboardPage() {
             <p className="text-xs font-medium tracking-wide text-[#6E654E] uppercase">
               Active Members
             </p>
-            <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
-              {d ? d.activeMembers : '…'}
-            </p>
+            <div className="flex min-h-9 items-center">
+              {d ? (
+                <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
+                  {d.activeMembers}
+                </p>
+              ) : (
+                <div className="skeleton h-8 w-16" aria-label="Loading" />
+              )}
+            </div>
             <p className="text-xs text-[#6E654E]">Currently active memberships</p>
           </div>
 
@@ -118,9 +149,15 @@ export default function DashboardPage() {
                 &rarr;
               </span>
             </p>
-            <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
-              {d ? d.expiringSoon : '…'}
-            </p>
+            <div className="flex min-h-9 items-center">
+              {d ? (
+                <p className="text-3xl font-semibold tabular-nums text-[#302B27]">
+                  {d.expiringSoon}
+                </p>
+              ) : (
+                <div className="skeleton h-8 w-12" aria-label="Loading" />
+              )}
+            </div>
             <p className="text-xs text-[#51463F] underline decoration-[#C9BD96] underline-offset-2 group-hover:decoration-[#51463F]">
               Next 7 days · View list
             </p>

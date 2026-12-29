@@ -1,15 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, assetUrl, errorMessage } from '@/lib/api/client';
 import type { AssetKind, CatalogueItem, GymSettings, GymSettingsInput } from '@/lib/api/types';
 import { displayCatalogueName, inr, isLegacyMembershipCatalogueItem, isTemporaryCatalogueItem } from '@/lib/format';
 import { validateDecimalInput } from '@/lib/numeric';
 import { useApi } from '@/lib/use-api';
+import { useDebounced } from '@/lib/use-debounced';
 import { useConfirm } from './confirm-provider';
 import { CountryCodePhoneInput } from './country-code-phone-input';
 import { Icon } from './icon';
 import { NumericInput } from './numeric-input';
+import { CatalogueSkeleton, UpdatingIndicator } from './skeletons';
 import { useToast } from './toast-provider';
 
 const ALLOWED_FILE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -82,6 +84,7 @@ function BusinessDetailsFormInner({
   const toast = useToast();
   const [form, setForm] = useState<GymSettingsInput>(() => settingsToInput(settings));
   const [busy, setBusy] = useState(false);
+  const bizLockRef = useRef(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
 
@@ -93,7 +96,8 @@ function BusinessDetailsFormInner({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (bizLockRef.current || busy) return;
+    bizLockRef.current = true;
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
@@ -107,6 +111,7 @@ function BusinessDetailsFormInner({
       setError(msg);
       toast.error(msg);
     } finally {
+      bizLockRef.current = false;
       setBusy(false);
     }
   }
@@ -198,7 +203,7 @@ function BusinessDetailsFormInner({
           Cancel
         </button>
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-          <Icon name="save" />
+          <Icon name={busy ? 'spinner' : 'save'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
           {busy ? 'Saving…' : 'Save details'}
         </button>
       </div>
@@ -226,6 +231,7 @@ function ReceiptDesignFormInner({
   const toast = useToast();
   const [form, setForm] = useState<GymSettingsInput>(() => settingsToInput(settings));
   const [busy, setBusy] = useState(false);
+  const designLockRef = useRef(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
 
@@ -237,7 +243,8 @@ function ReceiptDesignFormInner({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (designLockRef.current || busy) return;
+    designLockRef.current = true;
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
@@ -251,6 +258,7 @@ function ReceiptDesignFormInner({
       setError(msg);
       toast.error(msg);
     } finally {
+      designLockRef.current = false;
       setBusy(false);
     }
   }
@@ -298,13 +306,13 @@ function ReceiptDesignFormInner({
             Cancel
           </button>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-            <Icon name="save" />
+            <Icon name={busy ? 'spinner' : 'save'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
             {busy ? 'Saving…' : 'Save design'}
           </button>
         </div>
       </form>
 
-      <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 2xl:grid-cols-3">
         <AssetSlot kind="LOGO" label="Business logo" currentUrl={settings.logoUrl} onUpdated={onSaved} />
         <AssetSlot kind="HEADER_IMAGE" label="Header image" currentUrl={settings.headerImageUrl} onUpdated={onSaved} />
         <AssetSlot kind="RECEIPT_ASSET" label="Footer asset" currentUrl={settings.receiptAssetUrl} onUpdated={onSaved} />
@@ -412,6 +420,7 @@ function AssetSlot({
         {staged && (
           <>
             <button type="button" className="btn-primary px-2.5 py-1.5 text-xs" disabled={busy} onClick={saveUpload}>
+              {busy && <Icon name="spinner" className="size-3.5 animate-spin" />}
               {busy ? 'Uploading…' : 'Save'}
             </button>
             <button type="button" className="btn px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => setStaged(null)}>
@@ -440,10 +449,11 @@ export function CatalogueManager({
 }) {
   const toast = useToast();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounced(search.trim(), 250);
   const [reloadKey, setReloadKey] = useState(0);
   const items = useApi(
-    () => api.listAdminCatalogue(search.trim() || undefined, productsOnly),
-    `admin-cat:${productsOnly}:${search}:${reloadKey}`,
+    (signal) => api.listAdminCatalogue(debouncedSearch || undefined, productsOnly, { signal }),
+    `admin-cat:${productsOnly}:${debouncedSearch}:${reloadKey}`,
   );
   const [editing, setEditing] = useState<CatalogueItem | null>(null);
   const [name, setName] = useState('');
@@ -451,6 +461,8 @@ export function CatalogueManager({
   const [gstRate, setGstRate] = useState('0');
   const [sacCode, setSacCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const catLockRef = useRef(false);
   const [error, setError] = useState<string>();
 
   function startNew() {
@@ -472,7 +484,7 @@ export function CatalogueManager({
   }
 
   async function saveItem() {
-    if (busy) return;
+    if (catLockRef.current || busy) return;
     if (!name.trim()) {
       return setError('Name is required.');
     }
@@ -491,6 +503,7 @@ export function CatalogueManager({
     if (gstCheck.error) {
       return setError(gstCheck.error);
     }
+    catLockRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -514,13 +527,16 @@ export function CatalogueManager({
       setError(msg);
       toast.error(msg);
     } finally {
+      catLockRef.current = false;
       setBusy(false);
     }
   }
 
   async function toggleActive(item: CatalogueItem) {
-    if (busy) return;
+    if (catLockRef.current || busy) return;
+    catLockRef.current = true;
     setBusy(true);
+    setTogglingId(item.id);
     setError(undefined);
     try {
       await api.updateCatalogueItem(item.id, { active: !item.active });
@@ -532,6 +548,8 @@ export function CatalogueManager({
       setError(msg);
       toast.error(msg);
     } finally {
+      catLockRef.current = false;
+      setTogglingId(null);
       setBusy(false);
     }
   }
@@ -597,8 +615,19 @@ export function CatalogueManager({
             </button>
           )}
           <button type="button" className="btn-primary w-full sm:w-auto" disabled={busy} onClick={() => void saveItem()}>
-            <Icon name={editing ? 'save' : 'plus'} />
-            {editing ? 'Update' : productsOnly ? 'Add product' : 'Add item'}
+            <Icon
+              name={busy && !togglingId ? 'spinner' : editing ? 'save' : 'plus'}
+              className={busy && !togglingId ? 'size-4 animate-spin' : 'size-4'}
+            />
+            {busy && !togglingId
+              ? editing
+                ? 'Updating…'
+                : 'Adding…'
+              : editing
+                ? 'Update'
+                : productsOnly
+                  ? 'Add product'
+                  : 'Add item'}
           </button>
         </div>
         {error && <p className="alert sm:col-span-2" role="alert">{error}</p>}
@@ -615,10 +644,21 @@ export function CatalogueManager({
         />
       </div>
 
+      {items.loading && items.data && (
+        <div className="flex justify-end">
+          <UpdatingIndicator />
+        </div>
+      )}
+
       {items.error ? (
-        <p className="alert" role="alert">{items.error}</p>
+        <div className="alert flex flex-wrap items-center justify-between gap-2" role="alert">
+          <span>{items.error}</span>
+          <button type="button" className="btn min-h-8 px-2.5 py-1 text-xs" onClick={items.reload}>
+            Retry
+          </button>
+        </div>
       ) : !items.data ? (
-        <p className="text-sm text-[#6E654E]">Loading…</p>
+        <CatalogueSkeleton />
       ) : visibleItems.length === 0 ? (
         <p className="rounded-lg border border-[#DDD6C5] px-4 py-6 text-center text-sm text-[#6E654E]">
           {search.trim()
@@ -655,7 +695,12 @@ export function CatalogueManager({
                 disabled={busy}
                 onClick={() => toggleActive(item)}
               >
-                {item.active ? 'Deactivate' : 'Activate'}
+                {togglingId === item.id && <Icon name="spinner" className="size-3.5 animate-spin" />}
+                {togglingId === item.id
+                  ? 'Updating…'
+                  : item.active
+                    ? 'Deactivate'
+                    : 'Activate'}
               </button>
             </li>
           ))}

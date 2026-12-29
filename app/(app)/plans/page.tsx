@@ -3,12 +3,12 @@
 import { MembershipPlansManager } from '@/components/admin-plan-member-forms';
 import { useAuth } from '@/components/auth-provider';
 import { Icon } from '@/components/icon';
-import { ListSkeleton } from '@/components/skeletons';
+import { PlanTableSkeleton } from '@/components/skeletons';
 
 export default function MembershipPlansPage() {
   const { admin, loading: authLoading, openLogin } = useAuth();
 
-  if (authLoading) return <ListSkeleton />;
+  if (authLoading) return <div className="card"><PlanTableSkeleton /></div>;
 
   if (!admin) {
     return (

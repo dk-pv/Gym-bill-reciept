@@ -85,6 +85,10 @@ body {
   textarea {
     font-size: max(16px, 1rem);
   }
+  .btn,
+  .btn-primary {
+    min-height: 2.75rem;
+  }
 }
 
 @layer components {
@@ -283,6 +287,9 @@ body {
 }
 
 @layer components {
+  .skeleton {
+    @apply rounded-md bg-[#EAE5D8];
+  }
   .chip {
     @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
   }
@@ -317,6 +324,24 @@ body {
 @media (prefers-reduced-motion: no-preference) {
   :root {
     interpolate-size: allow-keywords;
+  }
+  @keyframes bnb-shimmer {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+  .skeleton {
+    background-image: linear-gradient(
+      90deg,
+      #eae5d8 25%,
+      #f5f2ea 50%,
+      #eae5d8 75%
+    );
+    background-size: 200% 100%;
+    animation: bnb-shimmer 1.6s ease-in-out infinite;
   }
   @keyframes toast-in {
     from {

@@ -55,7 +55,10 @@ export function ReceiptActions({
   const toast = useToast();
   const [printing, setPrinting] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [printBusy, setPrintBusy] = useState(false);
+  const pdfLockRef = useRef(false);
+  const printLockRef = useRef(false);
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
 
@@ -65,12 +68,13 @@ export function ReceiptActions({
   const pdfName = isSaved ? fileName(r) : 'receipt.pdf';
 
   async function downloadPdf() {
-    if (!isSaved) return;
-    setBusy(true);
+    if (!isSaved || pdfLockRef.current || pdfBusy) return;
+    pdfLockRef.current = true;
+    setPdfBusy(true);
     setError(undefined);
     setNotice(undefined);
     try {
-      const pdf = await api.receiptPdf(r.id);
+      const pdf = await api.receiptPdfCached(r);
       const nativeSaved = await saveReceiptPdfNative(pdf, pdfName);
       if (!nativeSaved) {
         download(pdf, pdfName);
@@ -81,40 +85,46 @@ export function ReceiptActions({
       toast.success(msg);
     } catch (e) {
       const msg = errorMessage(e);
-      setError(msg);
-      toast.error(msg);
+      if (msg) {
+        setError(msg);
+        toast.error(msg);
+      }
     } finally {
-      setBusy(false);
+      pdfLockRef.current = false;
+      setPdfBusy(false);
     }
   }
 
   async function print() {
-    if (!isSaved) return;
+    if (!isSaved || printLockRef.current || printBusy) return;
+    printLockRef.current = true;
     setError(undefined);
     setNotice(undefined);
-    if (isNativeReceiptAvailable()) {
-      setBusy(true);
-      try {
-        const pdf = await api.receiptPdf(r.id);
+    setPrintBusy(true);
+    try {
+      if (isNativeReceiptAvailable()) {
+        const pdf = await api.receiptPdfCached(r);
         const printed = await printReceiptPdfNative(pdf, pdfName);
         if (printed) {
           void api.logReceiptAction(r.id, 'RECEIPT_PRINTED').catch(() => undefined);
           return;
         }
-      } catch (e) {
-        const msg = errorMessage(e);
+      }
+      flushSync(() => setPrinting(true));
+      await document.fonts.ready;
+      window.addEventListener('afterprint', () => setPrinting(false), { once: true });
+      void api.logReceiptAction(r.id, 'RECEIPT_PRINTED').catch(() => undefined);
+      window.print();
+    } catch (e) {
+      const msg = errorMessage(e);
+      if (msg) {
         setError(msg);
         toast.error(msg);
-        return;
-      } finally {
-        setBusy(false);
       }
+    } finally {
+      printLockRef.current = false;
+      setPrintBusy(false);
     }
-    flushSync(() => setPrinting(true));
-    await document.fonts.ready;
-    window.addEventListener('afterprint', () => setPrinting(false), { once: true });
-    void api.logReceiptAction(r.id, 'RECEIPT_PRINTED').catch(() => undefined);
-    window.print();
   }
 
   const hint = isSaved ? undefined : 'Save the receipt first to enable these actions.';
@@ -136,30 +146,45 @@ export function ReceiptActions({
               className={btnCls}
               aria-label="Download PDF"
               title={hint}
-              disabled={!isSaved || busy}
+              disabled={!isSaved || pdfBusy}
               onClick={downloadPdf}
             >
-              <Icon name="download" className="size-3.5 shrink-0" />
+              <Icon
+                name={pdfBusy ? 'spinner' : 'download'}
+                className={pdfBusy ? 'size-3.5 shrink-0 animate-spin' : 'size-3.5 shrink-0'}
+              />
               <span className="truncate">
-                <span className="sm:hidden">PDF</span>
-                <span className="hidden sm:inline">Download PDF</span>
+                {pdfBusy ? (
+                  <>
+                    <span className="sm:hidden">PDF…</span>
+                    <span className="hidden sm:inline">Downloading…</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="sm:hidden">PDF</span>
+                    <span className="hidden sm:inline">Download PDF</span>
+                  </>
+                )}
               </span>
             </button>
             <button
               type="button"
               className={btnCls}
               title={hint}
-              disabled={!isSaved || busy}
+              disabled={!isSaved || printBusy}
               onClick={print}
             >
-              <Icon name="print" className="size-3.5 shrink-0" />
-              <span className="truncate">Print</span>
+              <Icon
+                name={printBusy ? 'spinner' : 'print'}
+                className={printBusy ? 'size-3.5 shrink-0 animate-spin' : 'size-3.5 shrink-0'}
+              />
+              <span className="truncate">{printBusy ? 'Preparing…' : 'Print'}</span>
             </button>
             <button
               type="button"
               className={btnCls}
               title={hint}
-              disabled={!isSaved || busy}
+              disabled={!isSaved}
               onClick={() => {
                 setNotice(undefined);
                 setSharing(true);
@@ -179,27 +204,27 @@ export function ReceiptActions({
             className={btnCls}
             aria-label="Download PDF"
             title={hint}
-            disabled={!isSaved || busy}
+            disabled={!isSaved || pdfBusy}
             onClick={downloadPdf}
           >
-            <Icon name="download" className="size-4" />
-            <span>Download PDF</span>
+            <Icon name={pdfBusy ? 'spinner' : 'download'} className={pdfBusy ? 'size-4 animate-spin' : 'size-4'} />
+            <span>{pdfBusy ? 'Downloading…' : 'Download PDF'}</span>
           </button>
           <button
             type="button"
             className={btnCls}
             title={hint}
-            disabled={!isSaved || busy}
+            disabled={!isSaved || printBusy}
             onClick={print}
           >
-            <Icon name="print" className="size-4" />
-            <span>Print</span>
+            <Icon name={printBusy ? 'spinner' : 'print'} className={printBusy ? 'size-4 animate-spin' : 'size-4'} />
+            <span>{printBusy ? 'Preparing…' : 'Print'}</span>
           </button>
           <button
             type="button"
             className={btnCls}
             title={hint}
-            disabled={!isSaved || busy}
+            disabled={!isSaved}
             onClick={() => {
               setNotice(undefined);
               setSharing(true);
@@ -255,18 +280,41 @@ function WhatsAppDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [phone, setPhone] = useState(r.memberPhone ?? '');
-  const [file, setFile] = useState<File>();
+  const [fileState, setFileState] = useState<{ key: string; file: File } | null>(null);
   const [sharingBusy, setSharingBusy] = useState(false);
+  const shareLockRef = useRef(false);
   const [error, setError] = useState<string>();
   const [done, setDone] = useState<React.ReactNode>();
 
+  const [pdfAttempt, setPdfAttempt] = useState(0);
+
   useEffect(() => {
     dialog.current?.showModal();
-    api.receiptPdf(r.id).then(
-      (pdf) => setFile(new File([pdf], pdfName, { type: 'application/pdf' })),
-      (e: unknown) => setError(errorMessage(e)),
+  }, []);
+
+  const receiptVersionKey = `${r.id}|${r.status}|${r.voidedAt ?? ''}|${r.voidReason ?? ''}|${r.reissuedFrom?.id ?? ''}|${r.reissuedAs?.id ?? ''}`;
+  const file = fileState?.key === receiptVersionKey ? fileState.file : undefined;
+
+  useEffect(() => {
+    let active = true;
+    api.receiptPdfCached(r).then(
+      (pdf) => {
+        if (!active) return;
+        setFileState({
+          key: receiptVersionKey,
+          file: new File([pdf], pdfName, { type: 'application/pdf' }),
+        });
+      },
+      (e: unknown) => {
+        if (!active) return;
+        setError(errorMessage(e));
+      },
     );
-  }, [r.id, pdfName]);
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [receiptVersionKey, pdfName, pdfAttempt]);
 
   const nativeAndroid = isNativeReceiptAvailable();
   const nativeShare = !nativeAndroid && !!file && !!navigator.canShare?.({ files: [file] });
@@ -286,10 +334,11 @@ function WhatsAppDialog({
   }
 
   async function openChat() {
-    if (sharingBusy) return;
+    if (shareLockRef.current || sharingBusy) return;
     const digits = number();
     if (!digits || !file) return;
     if (nativeAndroid) {
+      shareLockRef.current = true;
       setSharingBusy(true);
       try {
         const res = await shareReceiptPdfNative(file, file.name, text, false);
@@ -301,6 +350,7 @@ function WhatsAppDialog({
         setError(errorMessage(err));
         return;
       } finally {
+        shareLockRef.current = false;
         setSharingBusy(false);
       }
     }
@@ -315,10 +365,11 @@ function WhatsAppDialog({
 
   function share(e: React.FormEvent) {
     e.preventDefault();
-    if (sharingBusy) return;
+    if (shareLockRef.current || sharingBusy) return;
     setError(undefined);
     if (nativeAndroid) {
       if (!number() || !file) return;
+      shareLockRef.current = true;
       setSharingBusy(true);
       shareReceiptPdfNative(file, file.name, text, true)
         .then(
@@ -331,7 +382,10 @@ function WhatsAppDialog({
           },
           (err: Error) => setError(errorMessage(err)),
         )
-        .finally(() => setSharingBusy(false));
+        .finally(() => {
+          shareLockRef.current = false;
+          setSharingBusy(false);
+        });
       return;
     }
     if (!nativeShare) {
@@ -339,6 +393,7 @@ function WhatsAppDialog({
       return;
     }
     if (!number() || !file) return;
+    shareLockRef.current = true;
     setSharingBusy(true);
     navigator
       .share({ files: [file], text })
@@ -347,7 +402,10 @@ function WhatsAppDialog({
         (err: Error) =>
           err.name === 'AbortError' ? setDone('Sharing cancelled.') : setError(errorMessage(err)),
       )
-      .finally(() => setSharingBusy(false));
+      .finally(() => {
+        shareLockRef.current = false;
+        setSharingBusy(false);
+      });
   }
 
   return (
@@ -367,7 +425,23 @@ function WhatsAppDialog({
           />
         </div>
         {nativeShare && <p className="text-sm text-[#51463F]">Select WhatsApp in the share sheet.</p>}
-        {error && <p className="alert" role="alert">{error}</p>}
+        {error && (
+          <div className="alert flex flex-wrap items-center justify-between gap-2" role="alert">
+            <span>{error}</span>
+            {!file && (
+              <button
+                type="button"
+                className="btn min-h-8 px-2.5 py-1 text-xs"
+                onClick={() => {
+                  setError(undefined);
+                  setPdfAttempt((n) => n + 1);
+                }}
+              >
+                Retry PDF
+              </button>
+            )}
+          </div>
+        )}
         {done && <p className="notice" role="status">{done}</p>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
           {nativeShare && (
@@ -379,6 +453,7 @@ function WhatsAppDialog({
             {done ? 'Close' : 'Cancel'}
           </button>
           <button className="btn-primary w-full sm:w-auto" disabled={!file || sharingBusy}>
+            {(!file || sharingBusy) && <Icon name="spinner" className="size-4 animate-spin" />}
             {file ? (sharingBusy ? 'Opening…' : 'Continue') : 'Preparing PDF…'}
           </button>
         </div>

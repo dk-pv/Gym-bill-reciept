@@ -374,8 +374,8 @@ function MemberFormModalInner({
             Cancel
           </button>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-            <Icon name="save" />
-            {busy ? 'Saving…' : member ? 'Save member' : 'Create member'}
+            <Icon name={busy ? 'spinner' : 'save'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
+            {busy ? (member ? 'Updating…' : 'Creating…') : member ? 'Save member' : 'Create member'}
           </button>
         </div>
       </form>
@@ -409,6 +409,7 @@ function BillingMemberModalInner({
   const [mobile, setMobile] = useState('');
   const [gender, setGender] = useState<MemberGender | ''>('');
   const [busy, setBusy] = useState(false);
+  const submitLockRef = useRef(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -417,6 +418,7 @@ function BillingMemberModalInner({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitLockRef.current || busy) return;
     setError(undefined);
     const trimmedName = name.trim();
     if (!trimmedName) return setError('Member name is required.');
@@ -430,7 +432,7 @@ function BillingMemberModalInner({
       ...(gender ? { gender } : {}),
     };
 
-    if (busy) return;
+    submitLockRef.current = true;
     setBusy(true);
     try {
       const created = await api.createBillingMember(payload);
@@ -441,6 +443,7 @@ function BillingMemberModalInner({
       setError(msg);
       toast.error(msg);
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
     }
   }
@@ -517,7 +520,7 @@ function BillingMemberModalInner({
             Cancel
           </button>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-            <Icon name="plus" />
+            <Icon name={busy ? 'spinner' : 'plus'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
             {busy ? 'Creating…' : 'Create Member'}
           </button>
         </div>
@@ -564,6 +567,7 @@ function RenewMemberModalInner({
   const [expiryOverride, setExpiryOverride] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
+  const renewLockRef = useRef(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -579,8 +583,9 @@ function RenewMemberModalInner({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (renewLockRef.current || busy) return;
     if (!membershipPlanId) return setError('Select a membership plan.');
+    renewLockRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -597,6 +602,7 @@ function RenewMemberModalInner({
       setError(msg);
       toast.error(msg);
     } finally {
+      renewLockRef.current = false;
       setBusy(false);
     }
   }
@@ -680,6 +686,7 @@ function RenewMemberModalInner({
             Cancel
           </button>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
+            {busy && <Icon name="spinner" className="size-4 animate-spin" />}
             {busy ? 'Renewing…' : 'Confirm renewal'}
           </button>
         </div>

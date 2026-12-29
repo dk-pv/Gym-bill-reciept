@@ -1,13 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { errorMessage } from './api/client';
+import { errorMessage, isAbortError } from './api/client';
 
 /**
- * Loads data in the browser. `key` identifies the request: when it changes the load
- * runs again (the previous data stays visible meanwhile, which suits pagination).
+ * Loads data in the browser. `key` identifies the request: when it changes the previous
+ * request is aborted cleanly and the new load runs (keeping previous data visible meanwhile,
+ * which suits search and pagination without flashing empty screens).
  */
-export function useApi<T>(load: () => Promise<T>, key: string) {
+export function useApi<T>(load: (signal: AbortSignal) => Promise<T>, key: string) {
   const [version, setVersion] = useState(0);
   const [state, setState] = useState<{ for?: string; data?: T; error?: string }>({});
   const current = `${key}#${version}`;
@@ -16,12 +17,20 @@ export function useApi<T>(load: () => Promise<T>, key: string) {
 
   useEffect(() => {
     let live = true;
-    load().then(
-      (data) => live && setState({ for: current, data }),
-      (e: unknown) => live && setState((s) => ({ for: current, data: s.data, error: errorMessage(e) })),
+    const controller = new AbortController();
+    load(controller.signal).then(
+      (data) => {
+        if (!live || controller.signal.aborted) return;
+        setState({ for: current, data });
+      },
+      (e: unknown) => {
+        if (!live || controller.signal.aborted || isAbortError(e)) return;
+        setState((s) => ({ for: current, data: s.data, error: errorMessage(e) }));
+      },
     );
     return () => {
       live = false;
+      controller.abort();
     };
     // `current` captures everything the request depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -48,7 +48,10 @@ export function MemberDetailsFields({
   const trimmed = search.trim();
   const debounced = useDebounced(searching && !selectedMember ? trimmed : '', 200);
   const matches = useApi(
-    () => (debounced.length >= 2 ? api.searchBillingMembers(debounced) : Promise.resolve([] as BillingMember[])),
+    (signal) =>
+      debounced.length >= 2
+        ? api.searchBillingMembers(debounced, { signal })
+        : Promise.resolve([] as BillingMember[]),
     debounced.length >= 2 ? `billing-member-search:${debounced}` : '',
   );
 

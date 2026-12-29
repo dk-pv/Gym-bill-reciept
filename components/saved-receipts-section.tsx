@@ -7,7 +7,11 @@ import { useAuth } from '@/components/auth-provider';
 import { BnbReceipt } from '@/components/bnb-receipt';
 import { Icon } from '@/components/icon';
 import { ReceiptActions } from '@/components/receipt-actions';
-import { ListSkeleton } from '@/components/skeletons';
+import {
+  ReceiptDetailInlineSkeleton,
+  SavedReceiptsSkeleton,
+  UpdatingIndicator,
+} from '@/components/skeletons';
 import { useToast } from '@/components/toast-provider';
 import { api, errorMessage } from '@/lib/api/client';
 import type { PaymentMethod, ReceiptSummary } from '@/lib/api/types';
@@ -28,7 +32,7 @@ export function SavedReceiptsSection({
   onReceiptsChanged?: () => void;
 }) {
   return (
-    <Suspense fallback={<ListSkeleton />}>
+    <Suspense fallback={<SavedReceiptsSkeleton />}>
       <SavedReceiptsInner onReceiptsChanged={onReceiptsChanged} />
     </Suspense>
   );
@@ -51,7 +55,7 @@ function SavedReceiptsInner({
   const [refreshKey, setRefreshKey] = useState(0);
 
   const plans = useApi(
-    () => (admin ? api.listAdminPlans(true, true) : Promise.resolve([])),
+    (signal) => (admin ? api.listAdminPlans(true, true, { signal }) : Promise.resolve([])),
     admin ? 'dash-receipt-plans' : '',
   );
 
@@ -68,17 +72,20 @@ function SavedReceiptsInner({
       })
     : '';
   const list = useApi(
-    () =>
+    (signal) =>
       admin
-        ? api.listAdminReceipts({
-            page,
-            pageSize: 20,
-            q: debouncedQ || undefined,
-            from: from || undefined,
-            to: to || undefined,
-            membershipPlanId: membershipPlanId || undefined,
-            paymentMethod: paymentMethod || undefined,
-          })
+        ? api.listAdminReceipts(
+            {
+              page,
+              pageSize: 20,
+              q: debouncedQ || undefined,
+              from: from || undefined,
+              to: to || undefined,
+              membershipPlanId: membershipPlanId || undefined,
+              paymentMethod: paymentMethod || undefined,
+            },
+            { signal },
+          )
         : Promise.resolve(null),
     queryKey,
   );
@@ -223,7 +230,7 @@ function SavedReceiptsInner({
           </button>
         </div>
       ) : !list.data ? (
-        <ListSkeleton />
+        <SavedReceiptsSkeleton />
       ) : list.data.data.length === 0 ? (
         <div className="card space-y-2 py-8 text-center text-sm text-[#6E654E]">
           <p>{hasFilters ? 'No matching receipts found.' : 'No receipts saved yet.'}</p>
@@ -239,8 +246,8 @@ function SavedReceiptsInner({
         </div>
       ) : (
         <div className="space-y-3">
-          {/* Desktop & Tablet table */}
-          <div className="card hidden overflow-hidden p-0 md:block">
+          {/* Desktop table (lg+ prevents cramped horizontal scrolling on 768-820px tablets) */}
+          <div className="card hidden overflow-hidden p-0 lg:block">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
@@ -273,15 +280,18 @@ function SavedReceiptsInner({
             </div>
           </div>
 
-          {/* Mobile cards */}
-          <div className="space-y-3 md:hidden">
-            {list.data.data.map((r) => (
-              <div key={r.id} className="card overflow-hidden p-0">
-                <details
-                  className="group"
-                  onToggle={(e) => setExpandedId(e.currentTarget.open ? r.id : null)}
-                >
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 hover:bg-[#F7F5EE] [&::-webkit-details-marker]:hidden">
+          {/* Mobile & Tablet cards (controlled state prevents multi-card desync) */}
+          <div className="space-y-3 lg:hidden">
+            {list.data.data.map((r) => {
+              const isOpen = expandedId === r.id;
+              return (
+                <div key={r.id} className="card overflow-hidden p-0">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setExpandedId(isOpen ? null : r.id)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-[#F7F5EE] active:bg-[#E2DCC7]/35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#B6A369]"
+                  >
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="font-mono text-xs font-semibold text-[#302B27]">
                         {r.receiptNumber}
@@ -305,21 +315,24 @@ function SavedReceiptsInner({
                       </span>
                       <Icon
                         name="chevron"
-                        className="size-4 text-[#887E63] transition-transform group-open:rotate-180"
+                        className={`size-4 text-[#887E63] transition-transform ${isOpen ? 'rotate-180' : ''}`}
                       />
                     </div>
-                  </summary>
-                  {expandedId === r.id && (
+                  </button>
+                  {isOpen && (
                     <SavedReceiptDetail id={r.id} onDeleted={handleDeleted} />
                   )}
-                </details>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[#6E654E]">
-            <span>
-              Page {list.data.page} of {list.data.totalPages} · {list.data.total} receipt(s)
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                Page {list.data.page} of {list.data.totalPages} · {list.data.total} receipt(s)
+              </span>
+              {list.loading && <UpdatingIndicator />}
             </span>
             <div className="flex gap-2">
               <button
@@ -413,10 +426,11 @@ function ReceiptTableRows({
 function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => void }) {
   const { isAdmin } = useAuth();
   const toast = useToast();
-  const detail = useApi(() => api.getReceipt(id), `admin-receipt:${id}`);
+  const detail = useApi((signal) => api.getReceipt(id, { signal }), `admin-receipt:${id}`);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const deleteLockRef = useRef(false);
   const [error, setError] = useState<string>();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -431,7 +445,7 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
 
   if (detail.error) return <p className="alert m-4" role="alert">{detail.error}</p>;
   const r = detail.data;
-  if (!r) return <p className="px-4 py-4 text-sm text-[#6E654E]">Loading receipt details…</p>;
+  if (!r) return <ReceiptDetailInlineSkeleton />;
 
   function openDeleteDialog() {
     setReason('');
@@ -447,12 +461,13 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
 
   async function submitDelete(e: React.FormEvent) {
     e.preventDefault();
-    if (deleting) return;
+    if (deleteLockRef.current || deleting) return;
     const trimmed = reason.trim();
     if (!trimmed) {
       setError('Reason for deletion is required.');
       return;
     }
+    deleteLockRef.current = true;
     setDeleting(true);
     setError(undefined);
     try {
@@ -467,6 +482,7 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
       setError(msg);
       toast.error(msg);
     } finally {
+      deleteLockRef.current = false;
       setDeleting(false);
     }
   }
@@ -632,6 +648,7 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
                   className="btn-primary w-full border-red-700 bg-red-700 text-white hover:bg-red-800 sm:w-auto"
                   disabled={deleting}
                 >
+                  {deleting && <Icon name="spinner" className="size-4 animate-spin" />}
                   {deleting ? 'Deleting…' : 'Permanently Delete'}
                 </button>
               </div>

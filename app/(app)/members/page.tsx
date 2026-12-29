@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { Icon } from '@/components/icon';
-import { ListSkeleton } from '@/components/skeletons';
+import { MembersTableSkeleton, UpdatingIndicator } from '@/components/skeletons';
 
 const MemberFormModal = dynamic(
   () => import('@/components/member-form-modal').then((m) => m.MemberFormModal),
@@ -39,7 +39,7 @@ const STATUS_LABEL: Record<MemberStatus, string> = {
 
 export default function MembersPage() {
   return (
-    <Suspense fallback={<ListSkeleton />}>
+    <Suspense fallback={<MembersTableSkeleton />}>
       <MembersInner />
     </Suspense>
   );
@@ -65,7 +65,10 @@ function MembersInner() {
   const [editing, setEditing] = useState<Member | null>(null);
   const [renewing, setRenewing] = useState<Member | null>(null);
 
-  const plans = useApi(() => (admin ? api.listAdminPlans(true, true) : Promise.resolve([])), `mem-plans:${!!admin}`);
+  const plans = useApi(
+    (signal) => (admin ? api.listAdminPlans(true, true, { signal }) : Promise.resolve([])),
+    `mem-plans:${!!admin}`,
+  );
   const debouncedQ = useDebounced(q.trim(), 250);
   const queryKey = admin
     ? JSON.stringify({
@@ -82,24 +85,27 @@ function MembersInner() {
     : '';
 
   const list = useApi(
-    () =>
+    (signal) =>
       admin
-        ? api.listMembers({
-            page,
-            pageSize: 20,
-            q: debouncedQ || undefined,
-            membershipPlanId: membershipPlanId || undefined,
-            expiringSoon: expiringSoon || undefined,
-            registeredFrom: !expiringSoon ? registeredFrom || undefined : undefined,
-            registeredTo: !expiringSoon ? registeredTo || undefined : undefined,
-            expiryFrom: !expiringSoon ? expiryFrom || undefined : undefined,
-            expiryTo: !expiringSoon ? expiryTo || undefined : undefined,
-          })
+        ? api.listMembers(
+            {
+              page,
+              pageSize: 20,
+              q: debouncedQ || undefined,
+              membershipPlanId: membershipPlanId || undefined,
+              expiringSoon: expiringSoon || undefined,
+              registeredFrom: !expiringSoon ? registeredFrom || undefined : undefined,
+              registeredTo: !expiringSoon ? registeredTo || undefined : undefined,
+              expiryFrom: !expiringSoon ? expiryFrom || undefined : undefined,
+              expiryTo: !expiringSoon ? expiryTo || undefined : undefined,
+            },
+            { signal },
+          )
         : Promise.resolve(null),
     queryKey,
   );
 
-  if (authLoading) return <p className="text-sm text-slate-500">Loading…</p>;
+  if (authLoading) return <MembersTableSkeleton />;
 
   if (!admin) {
     return (
@@ -262,7 +268,7 @@ function MembersInner() {
           </button>
         </div>
       ) : !list.data ? (
-        <ListSkeleton />
+        <MembersTableSkeleton />
       ) : list.data.data.length === 0 ? (
         <div className="card space-y-2 py-8 text-center text-sm text-[#6E654E]">
           <p>
@@ -288,8 +294,8 @@ function MembersInner() {
         </div>
       ) : (
         <div className="space-y-3">
-          {/* Desktop / Tablet table */}
-          <div className="card hidden overflow-x-auto p-0 md:block">
+          {/* Desktop table (lg+ prevents horizontal overflow on 768-820px tablets) */}
+          <div className="card hidden overflow-x-auto p-0 lg:block">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -347,8 +353,8 @@ function MembersInner() {
             </table>
           </div>
 
-          {/* Mobile cards */}
-          <div className="space-y-3 md:hidden">
+          {/* Mobile & Tablet cards */}
+          <div className="space-y-3 lg:hidden">
             {list.data.data.map((m) => (
               <div key={m.id} className="card space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -388,8 +394,11 @@ function MembersInner() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
-            <span>
-              Page {list.data.page} of {list.data.totalPages} · {list.data.total} member(s)
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                Page {list.data.page} of {list.data.totalPages} · {list.data.total} member(s)
+              </span>
+              {list.loading && <UpdatingIndicator />}
             </span>
             <div className="flex gap-2">
               <button type="button" className="btn" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>

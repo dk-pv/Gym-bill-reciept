@@ -7,7 +7,7 @@ import { useConfirm } from '@/components/confirm-provider';
 import { CountryCodePhoneInput } from '@/components/country-code-phone-input';
 import { Icon } from '@/components/icon';
 import { NumericInput } from '@/components/numeric-input';
-import { ListSkeleton } from '@/components/skeletons';
+import { StaffListSkeleton, UpdatingIndicator } from '@/components/skeletons';
 import { useToast } from '@/components/toast-provider';
 import { api, errorMessage } from '@/lib/api/client';
 import type { StaffMember } from '@/lib/api/types';
@@ -36,14 +36,14 @@ export default function StaffManagementPage() {
 
   const debouncedQ = useDebounced(q.trim(), 250);
   const list = useApi(
-    () =>
+    (signal) =>
       isAdmin
-        ? api.listStaff({ q: debouncedQ || undefined, page, pageSize: 20 })
+        ? api.listStaff({ q: debouncedQ || undefined, page, pageSize: 20 }, { signal })
         : Promise.resolve(null),
     isAdmin ? `staff:${debouncedQ}:${page}:${refreshKey}` : '',
   );
 
-  if (authLoading) return <ListSkeleton />;
+  if (authLoading) return <StaffListSkeleton />;
   if (!isAdmin) return null;
 
   async function toggleStatus(staff: StaffMember) {
@@ -120,14 +120,14 @@ export default function StaffManagementPage() {
           </button>
         </div>
       ) : !list.data ? (
-        <ListSkeleton />
+        <StaffListSkeleton />
       ) : list.data.data.length === 0 ? (
         <div className="card space-y-2 py-8 text-center text-sm text-[#6E654E]">
           <p>{debouncedQ ? 'No matching staff found.' : 'No staff accounts yet.'}</p>
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="card hidden overflow-hidden p-0 md:block">
+          <div className="card hidden overflow-hidden p-0 lg:block">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
@@ -228,7 +228,7 @@ export default function StaffManagementPage() {
             </div>
           </div>
 
-          <div className="space-y-3 md:hidden">
+          <div className="space-y-3 lg:hidden">
             {list.data.data.map((s) => (
               <div key={s.id} className="card space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -307,8 +307,11 @@ export default function StaffManagementPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[#6E654E]">
-            <span>
-              Page {list.data.page} of {list.data.totalPages} · {list.data.total} staff
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                Page {list.data.page} of {list.data.totalPages} · {list.data.total} staff
+              </span>
+              {list.loading && <UpdatingIndicator />}
             </span>
             <div className="flex gap-2">
               <button
@@ -384,6 +387,7 @@ function StaffFormModal({
     staff && Number(staff.ptRatePerSession) > 0 ? staff.ptRatePerSession : '',
   );
   const [busy, setBusy] = useState(false);
+  const lockRef = useRef(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -392,7 +396,7 @@ function StaffFormModal({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (lockRef.current || busy) return;
     setError(undefined);
     const trimmedName = fullName.trim();
     const normalizedEmail = email.trim().toLowerCase();
@@ -422,6 +426,7 @@ function StaffFormModal({
       validPtRate = rateCheck.value;
     }
 
+    lockRef.current = true;
     setBusy(true);
     try {
       if (staff) {
@@ -450,6 +455,7 @@ function StaffFormModal({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      lockRef.current = false;
       setBusy(false);
     }
   }
@@ -630,8 +636,8 @@ function StaffFormModal({
             Cancel
           </button>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-            <Icon name="save" />
-            {busy ? 'Saving…' : staff ? 'Save Changes' : 'Create Staff'}
+            <Icon name={busy ? 'spinner' : 'save'} className={busy ? 'size-4 animate-spin' : 'size-4'} />
+            {busy ? (staff ? 'Updating…' : 'Creating…') : staff ? 'Save Changes' : 'Create Staff'}
           </button>
         </div>
       </form>
@@ -654,6 +660,7 @@ function ResetPasswordModal({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const lockRef = useRef(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -662,12 +669,13 @@ function ResetPasswordModal({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (lockRef.current || busy) return;
     setError(undefined);
     if (!STRONG_PASSWORD_PATTERN.test(password)) {
       return setError(STRONG_PASSWORD_MESSAGE);
     }
     if (password !== confirmPassword) return setError('Passwords do not match.');
+    lockRef.current = true;
     setBusy(true);
     try {
       await api.resetStaffPassword(staff.id, password, confirmPassword);
@@ -676,6 +684,7 @@ function ResetPasswordModal({
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      lockRef.current = false;
       setBusy(false);
     }
   }
@@ -745,6 +754,7 @@ function ResetPasswordModal({
             Cancel
           </button>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
+            {busy && <Icon name="spinner" className="size-4 animate-spin" />}
             {busy ? 'Resetting…' : 'Reset Password'}
           </button>
         </div>

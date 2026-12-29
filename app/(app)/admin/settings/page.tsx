@@ -1,20 +1,44 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useState } from 'react';
-import { BusinessDetailsForm, CatalogueManager, ReceiptDesignForm } from '@/components/admin-forms';
-import { AdminManagement } from '@/components/admin-management';
-import {
-  MemberIdConfigForm,
-  MembershipPlansManager,
-  PaperSettingsForm,
-} from '@/components/admin-plan-member-forms';
 import { useAuth } from '@/components/auth-provider';
 import { BnbReceipt } from '@/components/bnb-receipt';
 import { Icon } from '@/components/icon';
-import { DetailSkeleton } from '@/components/skeletons';
+import { PanelRowSkeleton, SettingsSkeleton } from '@/components/skeletons';
 import { api } from '@/lib/api/client';
 import type { GymSettings, Receipt } from '@/lib/api/types';
 import { useApi } from '@/lib/use-api';
+
+const TabLoading = () => <PanelRowSkeleton rows={4} />;
+const BusinessDetailsForm = dynamic(
+  () => import('@/components/admin-forms').then((m) => m.BusinessDetailsForm),
+  { ssr: false, loading: TabLoading },
+);
+const ReceiptDesignForm = dynamic(
+  () => import('@/components/admin-forms').then((m) => m.ReceiptDesignForm),
+  { ssr: false, loading: TabLoading },
+);
+const CatalogueManager = dynamic(
+  () => import('@/components/admin-forms').then((m) => m.CatalogueManager),
+  { ssr: false, loading: TabLoading },
+);
+const AdminManagement = dynamic(
+  () => import('@/components/admin-management').then((m) => m.AdminManagement),
+  { ssr: false, loading: TabLoading },
+);
+const MemberIdConfigForm = dynamic(
+  () => import('@/components/admin-plan-member-forms').then((m) => m.MemberIdConfigForm),
+  { ssr: false, loading: TabLoading },
+);
+const MembershipPlansManager = dynamic(
+  () => import('@/components/admin-plan-member-forms').then((m) => m.MembershipPlansManager),
+  { ssr: false, loading: TabLoading },
+);
+const PaperSettingsForm = dynamic(
+  () => import('@/components/admin-plan-member-forms').then((m) => m.PaperSettingsForm),
+  { ssr: false, loading: TabLoading },
+);
 
 type SettingsTab =
   | 'business'
@@ -121,7 +145,7 @@ export default function AdminSettingsPage() {
   );
   const [tab, setTab] = useState<SettingsTab>('business');
 
-  if (authLoading) return <DetailSkeleton />;
+  if (authLoading) return <SettingsSkeleton />;
 
   if (!admin) {
     return (
@@ -146,7 +170,7 @@ export default function AdminSettingsPage() {
       </div>
     );
   }
-  if (!settings.data) return <DetailSkeleton />;
+  if (!settings.data) return <SettingsSkeleton />;
 
   const s = settings.data;
   const visibleTabs = SETTINGS_TABS.filter((t) => !t.adminOnly || isAdmin);

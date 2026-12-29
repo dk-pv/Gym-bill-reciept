@@ -5,16 +5,27 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast-provider';
-import { ApiError, api } from '@/lib/api/client';
+import { ApiError, api, isSameSiteApi, markJustLoggedIn } from '@/lib/api/client';
+import { perfMark, perfMeasure } from '@/lib/perf';
 
 function LoginReasonNotice() {
   const searchParams = useSearchParams();
-  if (searchParams.get('reason') !== 'expired') return null;
-  return (
-    <p className="notice text-xs sm:text-sm" role="status">
-      Session expired. Please sign in again.
-    </p>
-  );
+  const reason = searchParams.get('reason');
+  if (reason === 'expired') {
+    return (
+      <p className="notice text-xs sm:text-sm" role="status">
+        Session expired. Please sign in again.
+      </p>
+    );
+  }
+  if (reason === 'cookies') {
+    return (
+      <p className="alert text-xs sm:text-sm" role="alert">
+        Your browser blocked session cookies. Allow cookies for this site or try a standard browser window.
+      </p>
+    );
+  }
+  return null;
 }
 
 export default function LoginPage() {
@@ -28,9 +39,18 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const submittingRef = useRef(false);
+  const navigatingRef = useRef(false);
+
+  // Mark login screen interactive immediately and warm authenticated route bundles.
+  useEffect(() => {
+    perfMark('login-page-interactive');
+    router.prefetch('/dashboard');
+    router.prefetch('/');
+  }, [router]);
 
   useEffect(() => {
-    if (!authLoading && user) {
+    if (!authLoading && user && !navigatingRef.current) {
+      navigatingRef.current = true;
       router.replace(user.role === 'ADMIN' ? '/dashboard' : '/');
     }
   }, [authLoading, user, router]);
@@ -48,20 +68,36 @@ export default function LoginPage() {
     submittingRef.current = true;
     setBusy(true);
     setError(undefined);
+    perfMark('login-submit');
     try {
-      await api.login(normalizedEmail, password);
-      // Confirm the browser stored and sent the HttpOnly cookie before navigating,
-      // preventing redirect/401 storms when strict privacy modes block cross-site cookies.
-      const verified = await api.verifySession();
-      if (!verified) {
-        setError(
-          'Your browser blocked session cookies. Allow cookies for this site or try a standard browser window.',
-        );
-        return;
+      const loggedIn = await api.login(normalizedEmail, password);
+      perfMark('login-api-done');
+      perfMeasure('login-api', 'login-submit', 'login-api-done');
+
+      let authenticatedUser = loggedIn;
+      if (isSameSiteApi()) {
+        // First-party/same-site cookie flows skip the redundant serial /auth/me round trip;
+        // an immediate 401 still redirects to /login?reason=cookies if cookies are globally blocked.
+        markJustLoggedIn();
+      } else {
+        // On cross-site origins, confirm the browser stored and sent the HttpOnly cookie
+        // before navigating, preventing 401 storms under strict third-party cookie blocking.
+        const verified = await api.verifySession();
+        if (!verified) {
+          setError(
+            'Your browser blocked session cookies. Allow cookies for this site or try a standard browser window.',
+          );
+          return;
+        }
+        authenticatedUser = verified;
       }
-      setUser(verified);
+
+      perfMark('login-verified');
+      perfMeasure('login-click-to-auth', 'login-submit', 'login-verified');
+      navigatingRef.current = true;
+      setUser(authenticatedUser);
       toast.success('Login successful.');
-      router.replace(verified.role === 'ADMIN' ? '/dashboard' : '/');
+      router.replace(authenticatedUser.role === 'ADMIN' ? '/dashboard' : '/');
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 429) {
@@ -173,7 +209,7 @@ export default function LoginPage() {
           <button
             type="submit"
             className="btn-primary min-h-11 w-full text-sm font-semibold"
-            disabled={busy || authLoading}
+            disabled={busy}
           >
             {busy ? (
               <>

@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, use, useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, type IconName } from './icon';
 
 export type ToastVariant = 'success' | 'error' | 'warning' | 'info' | 'loading';
@@ -146,16 +146,19 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [schedule],
   );
 
-  const value: ToastContextValue = {
-    toast,
-    success: (message, opts) => toast({ ...opts, variant: 'success', message }),
-    error: (message, opts) => toast({ ...opts, variant: 'error', message }),
-    warning: (message, opts) => toast({ ...opts, variant: 'warning', message }),
-    info: (message, opts) => toast({ ...opts, variant: 'info', message }),
-    loading: (message, opts) => toast({ ...opts, variant: 'loading', message }),
-    update,
-    dismiss,
-  };
+  const value = useMemo<ToastContextValue>(
+    () => ({
+      toast,
+      success: (message, opts) => toast({ ...opts, variant: 'success', message }),
+      error: (message, opts) => toast({ ...opts, variant: 'error', message }),
+      warning: (message, opts) => toast({ ...opts, variant: 'warning', message }),
+      info: (message, opts) => toast({ ...opts, variant: 'info', message }),
+      loading: (message, opts) => toast({ ...opts, variant: 'loading', message }),
+      update,
+      dismiss,
+    }),
+    [toast, update, dismiss],
+  );
 
   return (
     <ToastContext value={value}>

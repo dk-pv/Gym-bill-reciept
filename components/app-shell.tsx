@@ -2,11 +2,21 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { createContext, Suspense, use, useEffect, useRef, useState } from 'react';
+import { createContext, Suspense, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '@/lib/api/client';
 import { useAuth } from './auth-provider';
 import { CapacitorBridge } from './capacitor-bridge';
 import { Icon, type IconName } from './icon';
+import {
+  CatalogueSkeleton,
+  DashboardSkeleton,
+  DetailSkeleton,
+  MembersTableSkeleton,
+  PlanTableSkeleton,
+  ReceiptMakerSkeleton,
+  SettingsSkeleton,
+  StaffListSkeleton,
+} from './skeletons';
 
 type Problem = 'server' | 'database' | 'migrations' | 'error';
 type Health = { state: 'checking' | 'ok' } | { state: Problem; detail?: string; retryIn: number };
@@ -52,33 +62,42 @@ function classify(e: unknown): { state: Problem; detail?: string } {
   return { state: 'error' };
 }
 
-function useHealth() {
+function useHealth(enabled = true) {
   const [health, setHealth] = useState<Health>({ state: 'checking' });
   const [check, setCheck] = useState({ n: 0, step: 0 });
+  const [everFailed, setEverFailed] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    api.health().then(
-      () => live && setHealth({ state: 'ok' }),
-      (e: unknown) => {
+    const controller = new AbortController();
+    api.health({ signal: controller.signal }).then(
+      () => {
         if (!live) return;
+        setEverFailed(false);
+        setHealth({ state: 'ok' });
+      },
+      (e: unknown) => {
+        if (!live || controller.signal.aborted) return;
         const retryIn = DELAYS[Math.min(check.step, DELAYS.length - 1)];
+        setEverFailed(true);
         setHealth({ ...classify(e), retryIn });
         timer = setTimeout(() => setCheck((c) => ({ n: c.n + 1, step: c.step + 1 })), retryIn * 1000);
       },
     );
     return () => {
       live = false;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [check]);
+  }, [check, enabled]);
 
-  const retry = () => {
+  const retry = useCallback(() => {
     setHealth({ state: 'checking' });
     setCheck((c) => ({ n: c.n + 1, step: 0 }));
-  };
-  return { health, retry };
+  }, []);
+  return useMemo(() => ({ health, everFailed, retry }), [health, everFailed, retry]);
 }
 
 const HealthContext = createContext<ReturnType<typeof useHealth> | null>(null);
@@ -114,18 +133,32 @@ function isAdminOnlyRoute(pathname: string): boolean {
  * - Pushes `usePathname()` down into `<Suspense>` leaves so the branded header stays in the static shell.
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const value = useHealth();
+  const {
+    user,
+    isAdmin,
+    loading: authLoading,
+    signingOut,
+    authError,
+    refreshAuth,
+    signOut,
+  } = useAuth();
+  const value = useHealth(!authError);
   const { health } = value;
   const text = 'retryIn' in health ? TEXT[health.state] : undefined;
-  const { user, isAdmin, loading: authLoading, signOut } = useAuth();
   const router = useRouter();
+  const redirectedToLoginRef = useRef(false);
 
-  // Mandatory login gate: redirect any unauthenticated visitor to /login.
+  // Mandatory login gate: redirect unauthenticated visitors to /login once (never on temporary 503/offline outages).
   useEffect(() => {
-    if (!authLoading && !user) {
-      router.replace('/login');
+    if (user) {
+      redirectedToLoginRef.current = false;
+      return;
     }
-  }, [authLoading, user, router]);
+    if (authLoading || authError || signingOut || redirectedToLoginRef.current) return;
+    if (typeof window !== 'undefined' && window.location.pathname === '/login') return;
+    redirectedToLoginRef.current = true;
+    router.replace('/login');
+  }, [authLoading, authError, signingOut, user, router]);
 
   const homeHref = isAdmin ? '/dashboard' : '/';
   const displayName = user ? user.fullName?.trim() || user.email || 'User' : '';
@@ -149,7 +182,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="block truncate text-sm font-bold tracking-wider text-[#302B27] sm:text-base">
                   BAR N BOX
                 </span>
-                <span className="block truncate text-[10px] font-medium text-[#51463F] sm:text-[11px]">
+                <span className="block truncate text-[10px] font-medium text-[#51463F] max-[359px]:hidden sm:text-[11px]">
                   Gym Billing
                 </span>
               </span>
@@ -157,8 +190,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               {health.state !== 'ok' &&
+                !authLoading &&
                 (text ? (
-                  <span className={`chip px-2 py-0.5 text-[10px] sm:px-2.5 sm:text-xs ${text.tone}`}>
+                  <span className={`chip max-w-[5.75rem] truncate px-2 py-0.5 text-[10px] sm:max-w-none sm:px-2.5 sm:text-xs ${text.tone}`}>
                     {text.chip}
                   </span>
                 ) : (
@@ -179,7 +213,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </Suspense>
                 ) : (
                   <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-                    <span className="max-w-[5.5rem] truncate text-xs font-semibold text-[#302B27] sm:max-w-44 sm:text-sm">
+                    <span className="max-w-[4.5rem] truncate text-xs font-semibold text-[#302B27] sm:max-w-44 sm:text-sm">
                       {displayName}
                     </span>
                     <button
@@ -189,7 +223,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       onClick={() => void signOut()}
                     >
                       <Icon name="logout" className="size-3.5 text-[#51463F]" />
-                      <span className="max-[350px]:hidden">Logout</span>
+                      <span className="max-[380px]:hidden">Logout</span>
                     </button>
                   </div>
                 )
@@ -211,12 +245,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Suspense>
 
           {(authLoading || !user) && (
-            <div className="flex min-h-[50dvh] flex-1 items-center justify-center px-4">
-              <div className="flex items-center gap-2.5 text-sm font-medium text-[#51463F]">
-                <Icon name="spinner" className="size-4 animate-spin text-[#B6A369]" />
-                <span>{authLoading ? 'Checking session…' : 'Redirecting to login…'}</span>
+            authLoading ? (
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[50dvh] flex-1 items-center justify-center px-4">
+                    <div className="flex items-center gap-2.5 text-sm font-medium text-[#51463F]">
+                      <Icon name="spinner" className="size-4 animate-spin text-[#B6A369]" />
+                      <span>Checking session…</span>
+                    </div>
+                  </div>
+                }
+              >
+                <AuthCheckingFallback />
+              </Suspense>
+            ) : authError ? (
+              <div className="card mx-auto my-8 max-w-md space-y-3 p-5 text-center" role="alert">
+                <h1 className="text-lg font-semibold text-[#302B27]">
+                  {authError.status === 503 ? 'Service temporarily unavailable' : 'Unable to connect'}
+                </h1>
+                <p className="text-sm text-[#51463F]">{authError.message}</p>
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    className="btn-primary min-h-10"
+                    onClick={() => void refreshAuth()}
+                  >
+                    Retry
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="flex min-h-[50dvh] flex-1 items-center justify-center px-4">
+                <div className="flex items-center gap-2.5 text-sm font-medium text-[#51463F]">
+                  <Icon name="spinner" className="size-4 animate-spin text-[#B6A369]" />
+                  <span>{signingOut ? 'Signing out…' : 'Redirecting to login…'}</span>
+                </div>
+              </div>
+            )
           )}
 
           {/* Always keep {children} mounted in the layout render tree so Next.js 16.5 can validate every segment. */}
@@ -229,6 +294,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
     </HealthContext>
+  );
+}
+
+function AuthCheckingFallback() {
+  const pathname = usePathname();
+  if (pathname === '/') return <ReceiptMakerSkeleton />;
+  if (pathname === '/dashboard') return <DashboardSkeleton />;
+  if (pathname === '/members') return <MembersTableSkeleton />;
+  if (pathname.startsWith('/members/')) return <DetailSkeleton />;
+  if (pathname === '/plans') return <PlanTableSkeleton />;
+  if (pathname === '/products') return <CatalogueSkeleton />;
+  if (pathname === '/admin/settings') return <SettingsSkeleton />;
+  if (pathname === '/admin/staff') return <StaffListSkeleton />;
+  if (pathname.startsWith('/admin/staff/')) return <DetailSkeleton />;
+  return (
+    <div className="flex min-h-[50dvh] flex-1 items-center justify-center px-4">
+      <div className="flex items-center gap-2.5 text-sm font-medium text-[#51463F]">
+        <Icon name="spinner" className="size-4 animate-spin text-[#B6A369]" />
+        <span>Checking session…</span>
+      </div>
+    </div>
   );
 }
 
@@ -445,12 +531,19 @@ function AdminNavBar() {
   );
 }
 
-/** Shows `children` only once authenticated and the API/DB are ready; prevents unauthenticated requests. */
+/**
+ * Allows authenticated page content (and its skeleton) to render and begin fetching in parallel
+ * during the initial health check rather than waiting serially behind a blank screen.
+ * Immediately blocks billing UI whenever the backend reports offline or missing migrations,
+ * and stays blocked during Retry until health succeeds.
+ */
 export function WhenReady({ children }: { children: React.ReactNode }) {
   const { user, loading: authLoading } = useAuth();
-  const { health, retry } = use(HealthContext)!;
+  const { health, everFailed, retry } = use(HealthContext)!;
   if (authLoading || !user) return null;
-  if (health.state === 'ok') return children;
+  if (health.state === 'ok' || (health.state === 'checking' && !everFailed)) {
+    return children;
+  }
   const problem = 'retryIn' in health ? health : undefined;
   const text = problem && TEXT[problem.state];
   return (
