@@ -12,10 +12,6 @@ const MemberFormModal = dynamic(
   () => import('@/components/member-form-modal').then((m) => m.MemberFormModal),
   { ssr: false },
 );
-const RenewMemberModal = dynamic(
-  () => import('@/components/member-form-modal').then((m) => m.RenewMemberModal),
-  { ssr: false },
-);
 import { api } from '@/lib/api/client';
 import type { Member, MemberStatus } from '@/lib/api/types';
 import { formatDisplayPhone } from '@/lib/countries';
@@ -63,7 +59,6 @@ function MembersInner() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<Member | null>(null);
-  const [renewing, setRenewing] = useState<Member | null>(null);
 
   const plans = useApi(
     (signal) => (admin ? api.listAdminPlans(true, true, { signal }) : Promise.resolve([])),
@@ -335,16 +330,6 @@ function MembersInner() {
                         <button type="button" className="btn min-h-8 px-2.5 py-1 text-xs" onClick={() => setEditing(m)}>
                           Edit
                         </button>
-                        {m.status !== 'ARCHIVED' && (
-                          <>
-                            <Link className="btn-primary min-h-8 px-2.5 py-1 text-xs" href={`/?memberId=${m.id}`}>
-                              Receipt
-                            </Link>
-                            <button type="button" className="btn min-h-8 px-2.5 py-1 text-xs" onClick={() => setRenewing(m)}>
-                              Renew
-                            </button>
-                          </>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -382,12 +367,6 @@ function MembersInner() {
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <Link className="btn text-xs" href={`/members/${m.id}`}>View</Link>
                   <button type="button" className="btn text-xs" onClick={() => setEditing(m)}>Edit</button>
-                  {m.status !== 'ARCHIVED' && (
-                    <>
-                      <Link className="btn-primary text-xs" href={`/?memberId=${m.id}`}>Create receipt</Link>
-                      <button type="button" className="btn text-xs" onClick={() => setRenewing(m)}>Renew</button>
-                    </>
-                  )}
                 </div>
               </div>
             ))}
@@ -424,14 +403,6 @@ function MembersInner() {
           setCreateOpen(false);
           setEditing(null);
         }}
-      />
-      <RenewMemberModal
-        member={renewing}
-        onRenewed={() => {
-          setRenewing(null);
-          setRefreshKey((n) => n + 1);
-        }}
-        onClose={() => setRenewing(null)}
       />
     </div>
   );
