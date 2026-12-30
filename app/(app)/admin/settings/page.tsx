@@ -1,13 +1,15 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import type { ReceiptDesignDraft } from '@/components/admin-forms';
 import { useAuth } from '@/components/auth-provider';
 import { BnbReceipt } from '@/components/bnb-receipt';
 import { Icon } from '@/components/icon';
 import { PanelRowSkeleton, SettingsSkeleton } from '@/components/skeletons';
 import { api } from '@/lib/api/client';
 import type { GymSettings, Receipt } from '@/lib/api/types';
+import { isSameReceiptDesignDraft } from '@/lib/receipt-design-draft';
 import { useApi } from '@/lib/use-api';
 
 const TabLoading = () => <PanelRowSkeleton rows={4} />;
@@ -88,6 +90,7 @@ function sampleReceipt(s: GymSettings): Receipt {
       validityLabel: s.validityLabel,
       thankYouMessage: s.thankYouMessage,
       showLogo: s.showLogo,
+      logoSizePercent: s.logoSizePercent ?? null,
       logoSha256: s.logoSha256,
       logoAssetId: s.logoAssetId,
       logoUrl: s.logoUrl,
@@ -132,6 +135,40 @@ export default function AdminSettingsPage() {
     admin ? 'admin-settings' : '',
   );
   const [tab, setTab] = useState<SettingsTab>('business');
+  const [designDraftState, setDesignDraftState] = useState<{
+    forUpdatedAt: string;
+    draft: ReceiptDesignDraft;
+  } | null>(null);
+  const settingsUpdatedAt = settings.data?.updatedAt;
+
+  const handleDesignDraftChange = useCallback(
+    (draft: ReceiptDesignDraft | null) => {
+      if (!draft || !settingsUpdatedAt) {
+        setDesignDraftState((prev) => (prev === null ? prev : null));
+        return;
+      }
+      setDesignDraftState((prev) => {
+        if (
+          prev &&
+          prev.forUpdatedAt === settingsUpdatedAt &&
+          isSameReceiptDesignDraft(prev.draft, draft)
+        ) {
+          return prev;
+        }
+        return { forUpdatedAt: settingsUpdatedAt, draft };
+      });
+    },
+    [settingsUpdatedAt],
+  );
+
+  const setSettingsData = settings.setData;
+  const handleDesignSaved = useCallback(
+    (next: GymSettings) => {
+      setDesignDraftState(null);
+      setSettingsData(next);
+    },
+    [setSettingsData],
+  );
 
   if (authLoading) return <SettingsSkeleton />;
 
@@ -161,6 +198,21 @@ export default function AdminSettingsPage() {
   if (!settings.data) return <SettingsSkeleton />;
 
   const s = settings.data;
+  const activeDraft =
+    tab === 'design' && designDraftState?.forUpdatedAt === s.updatedAt
+      ? designDraftState.draft
+      : null;
+  const previewSettings: GymSettings = activeDraft
+    ? {
+        ...s,
+        receiptHeading: activeDraft.receiptHeading || null,
+        validityLabel: activeDraft.validityLabel || 'MEMBERSHIP VALID THRU',
+        thankYouMessage: activeDraft.thankYouMessage || null,
+        receiptFooter: activeDraft.receiptFooter || null,
+        showLogo: activeDraft.showLogo,
+        logoSizePercent: activeDraft.logoSizePercent,
+      }
+    : s;
   const visibleTabs = SETTINGS_TABS.filter((t) => !t.adminOnly || isAdmin);
   const showPreview = tab !== 'admins';
 
@@ -182,7 +234,10 @@ export default function AdminSettingsPage() {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setTab(t.id)}
+                  onClick={() => {
+                    if (t.id !== 'design') setDesignDraftState(null);
+                    setTab(t.id);
+                  }}
                   className={`min-h-9 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
                     active
                       ? 'border-[#51463F] bg-[#51463F] text-white shadow-xs'
@@ -199,7 +254,7 @@ export default function AdminSettingsPage() {
         {tab === 'business' && (
           <section className="card space-y-4">
             <h2 className="text-base font-semibold text-[#302B27]">Business details</h2>
-            <BusinessDetailsForm settings={s} onSaved={() => settings.reload()} />
+            <BusinessDetailsForm settings={s} onSaved={setSettingsData} />
           </section>
         )}
 
@@ -211,21 +266,25 @@ export default function AdminSettingsPage() {
                 Storage: {s.storageMode === 's3' ? 'Object storage' : 'PostgreSQL binary'}
               </span>
             </div>
-            <ReceiptDesignForm settings={s} onSaved={() => settings.reload()} />
+            <ReceiptDesignForm
+              settings={s}
+              onSaved={handleDesignSaved}
+              onDraftChange={handleDesignDraftChange}
+            />
           </section>
         )}
 
         {tab === 'paper' && (
           <section className="card space-y-4">
             <h2 className="text-base font-semibold text-[#302B27]">Paper width settings</h2>
-            <PaperSettingsForm settings={s} onSaved={() => settings.reload()} />
+            <PaperSettingsForm settings={s} onSaved={setSettingsData} />
           </section>
         )}
 
         {tab === 'member-id' && (
           <section className="card space-y-4">
             <h2 className="text-base font-semibold text-[#302B27]">Member ID configuration</h2>
-            <MemberIdConfigForm settings={s} onSaved={() => settings.reload()} />
+            <MemberIdConfigForm settings={s} onSaved={setSettingsData} />
           </section>
         )}
 
@@ -241,8 +300,8 @@ export default function AdminSettingsPage() {
           <p className="mb-3 text-center text-xs text-[#51463F]">
             Sample {s.paperWidthMm ?? 100} mm preview
           </p>
-          <div className="receipt-sheet mx-auto w-fit" data-width={s.paperWidthMm ?? 100}>
-            <BnbReceipt r={{ ...sampleReceipt(s), paperWidthMm: s.paperWidthMm ?? 100 }} />
+          <div className="receipt-sheet mx-auto w-fit" data-width={previewSettings.paperWidthMm ?? 100}>
+            <BnbReceipt r={{ ...sampleReceipt(previewSettings), paperWidthMm: previewSettings.paperWidthMm ?? 100 }} />
           </div>
         </aside>
       )}

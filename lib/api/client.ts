@@ -81,14 +81,18 @@ type Options = {
   timeoutMs?: number;
 };
 
-type RefreshOutcome = 'ok' | 'unauthorized' | 'unavailable';
-let refreshPromise: Promise<RefreshOutcome> | null = null;
+type RefreshResult =
+  | { outcome: 'ok'; user: AdminUser | null }
+  | { outcome: 'unauthorized' }
+  | { outcome: 'unavailable' };
+let refreshPromise: Promise<RefreshResult> | null = null;
 let refreshFailedUntil = 0;
+let meInFlightPromise: Promise<AdminUser | null> | null = null;
 let pendingLogoutPromise: Promise<void> | null = null;
 let justLoggedInUntil = 0;
 let unauthorizedHandler: (() => void) | null = null;
 let unreachablePromise: Promise<string> | null = null;
-let fontsCache: { mixcaseInstalled: boolean } | null = null;
+let fontsCache: { mixcaseInstalled: boolean; mixcaseWebfontEnabled: boolean } | null = null;
 const inFlightGets = new InFlightGetPool();
 const receiptPdfCache = new ReceiptPdfCache(3);
 
@@ -133,6 +137,7 @@ export function invalidateCachedReceiptPdf(receiptId: string) {
 /** Clears cached data and aborts active shared GET requests on login, sign-out, or session expiry. */
 export function clearClientApiState() {
   // Never clear immutable fontsCache here; fonts are public static assets.
+  meInFlightPromise = null;
   inFlightGets.abortAll();
   receiptPdfCache.clearAll();
   unreachablePromise = null;
@@ -209,9 +214,9 @@ async function fetchWithTimeout(
   }
 }
 
-async function tryRefreshSession(): Promise<RefreshOutcome> {
+async function tryRefreshSession(): Promise<RefreshResult> {
   if (refreshPromise) return refreshPromise;
-  if (Date.now() < refreshFailedUntil) return 'unauthorized';
+  if (Date.now() < refreshFailedUntil) return { outcome: 'unauthorized' };
   refreshPromise = fetchWithTimeout(
     `${API_URL}/auth/refresh`,
     {
@@ -221,19 +226,24 @@ async function tryRefreshSession(): Promise<RefreshOutcome> {
     },
     REFRESH_TIMEOUT_MS,
   )
-    .then((r): RefreshOutcome => {
+    .then(async (r): Promise<RefreshResult> => {
       if (r.ok) {
         refreshFailedUntil = 0;
-        return 'ok';
+        const body = (await r.json().catch(() => null)) as Partial<AdminUser> | null;
+        const user =
+          body && typeof body.id === 'string' && typeof body.role === 'string'
+            ? (body as AdminUser)
+            : null;
+        return { outcome: 'ok', user };
       }
       if (r.status === 401 || r.status === 403) {
         // Avoid spamming /auth/refresh across a burst of concurrent 401 responses.
         refreshFailedUntil = Date.now() + 2_000;
-        return 'unauthorized';
+        return { outcome: 'unauthorized' };
       }
-      return 'unavailable';
+      return { outcome: 'unavailable' };
     })
-    .catch((): RefreshOutcome => 'unavailable')
+    .catch((): RefreshResult => ({ outcome: 'unavailable' }))
     .finally(() => {
       refreshPromise = null;
     });
@@ -276,13 +286,13 @@ async function executeRequest<T>(
   try {
     res = await send();
     if (res.status === 401 && retryAuth && !path.startsWith('/auth/')) {
-      const outcome = await awaitWithSignal(tryRefreshSession(), signal);
-      if (outcome === 'ok') {
+      const refreshed = await awaitWithSignal(tryRefreshSession(), signal);
+      if (refreshed.outcome === 'ok') {
         res = await send();
         if (res.status === 401) {
           unauthorizedHandler?.();
         }
-      } else if (outcome === 'unauthorized') {
+      } else if (refreshed.outcome === 'unauthorized') {
         unauthorizedHandler?.();
       } else {
         throw new ApiError(503, 'Service temporarily unavailable. Please try again.');
@@ -436,29 +446,43 @@ export const api = {
     }
   },
   me: async (): Promise<AdminUser | null> => {
-    try {
-      const user = await request<AdminUser>('/auth/me', { retryAuth: false });
-      resetAuthRefreshState();
-      return user;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        if (!shouldAttemptRefresh(e.body)) {
+    // Coalesce strictly concurrent in-flight /auth/me calls (e.g. React StrictMode double mount)
+    // without ever caching resolved authentication state.
+    if (meInFlightPromise) return meInFlightPromise;
+    const task = (async (): Promise<AdminUser | null> => {
+      try {
+        const user = await request<AdminUser>('/auth/me', { retryAuth: false });
+        resetAuthRefreshState();
+        return user;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) {
+          if (!shouldAttemptRefresh(e.body)) {
+            return null;
+          }
+          const refreshed = await tryRefreshSession();
+          if (refreshed.outcome === 'ok') {
+            // /auth/refresh already returns the DB-authoritative user object after rotating
+            // the session; fall back to /auth/me only if a proxy or older backend omitted it.
+            if (refreshed.user) return refreshed.user;
+            return request<AdminUser>('/auth/me', { retryAuth: false }).catch((inner) => {
+              if (inner instanceof ApiError && inner.status === 401) return null;
+              throw inner;
+            });
+          }
+          if (refreshed.outcome === 'unavailable') {
+            throw new ApiError(503, 'Service temporarily unavailable. Please try again.');
+          }
           return null;
         }
-        const outcome = await tryRefreshSession();
-        if (outcome === 'ok') {
-          return request<AdminUser>('/auth/me', { retryAuth: false }).catch((inner) => {
-            if (inner instanceof ApiError && inner.status === 401) return null;
-            throw inner;
-          });
-        }
-        if (outcome === 'unavailable') {
-          throw new ApiError(503, 'Service temporarily unavailable. Please try again.');
-        }
-        return null;
+        throw e;
       }
-      throw e;
-    }
+    })().finally(() => {
+      if (meInFlightPromise === task) {
+        meInFlightPromise = null;
+      }
+    });
+    meInFlightPromise = task;
+    return task;
   },
   /** The BAR N BOX header, business details, and receipt design settings. */
   getSettings: (opts?: RequestOptions) => request<GymSettings>('/settings', opts),
@@ -485,11 +509,20 @@ export const api = {
   uploadAsset: (kind: AssetKind, file: Blob) =>
     request<UploadedAsset>(`/admin/assets${q({ kind })}`, { method: 'POST', file }),
   removeAsset: (kind: AssetKind) => request<{ ok: boolean }>(`/admin/assets/${kind}`, { method: 'DELETE' }),
-  /** Immutable font installation metadata; cached for the browser session (never caches failures). */
-  fonts: async (opts?: RequestOptions): Promise<{ mixcaseInstalled: boolean }> => {
+  /** Immutable font metadata; cached for the browser session (never caches failures). */
+  fonts: async (
+    opts?: RequestOptions,
+  ): Promise<{ mixcaseInstalled: boolean; mixcaseWebfontEnabled: boolean }> => {
     if (fontsCache) return fontsCache;
-    const data = await request<{ mixcaseInstalled: boolean }>('/fonts', opts);
-    fontsCache = { mixcaseInstalled: Boolean(data.mixcaseInstalled) };
+    const data = await request<{
+      mixcaseInstalled: boolean;
+      mixcaseWebfontEnabled?: boolean;
+    }>('/fonts', opts);
+    fontsCache = {
+      mixcaseInstalled: Boolean(data.mixcaseInstalled),
+      // Default false when omitted so older backends never accidentally expose an unlicensed webfont.
+      mixcaseWebfontEnabled: Boolean(data.mixcaseWebfontEnabled ?? false),
+    };
     return fontsCache;
   },
   getAdminDashboard: (opts?: RequestOptions) => request<AdminDashboard>('/admin/dashboard', opts),

@@ -17,11 +17,11 @@ const CARD_LABELS = {
 } as const;
 
 /** The receipt fonts, served by the API (the same files the PDF embeds). */
-function fontCss(mixcase: boolean) {
+function fontCss(enableMixcase: boolean) {
   const face = (family: string, key: string, range = '') =>
-    `@font-face{font-family:'${family}';src:url('${API_URL}/fonts/${key}');font-display:swap;${range && `unicode-range:${range}`}}`;
+    `@font-face{font-family:'${family}';src:url('${API_URL}/fonts/${key}');font-weight:400;font-style:normal;font-display:swap;${range && `unicode-range:${range}`}}`;
   return [
-    mixcase && face('Mixcase', 'mixcase'),
+    enableMixcase && face('BNB Mixcase', 'mixcase'),
     face('BNB Noto Sans', 'noto-sans'),
     // With the joiners (ZWNJ, ZWJ), which must come from the same font as the letters they join.
     face('BNB Noto Sans Tamil', 'noto-sans-tamil', 'U+0B80-0BFF,U+200C-200D'),
@@ -31,9 +31,14 @@ function fontCss(mixcase: boolean) {
     .join('');
 }
 
+/** Font installation and webfont-licence status from the backend (undefined while loading). */
+export function useReceiptFontInfo() {
+  return useApi((signal) => api.fonts({ signal }), 'fonts').data;
+}
+
 /** Whether the licensed Mixcase file is installed on the server (undefined while loading). */
 export function useMixcase() {
-  return useApi(() => api.fonts(), 'fonts').data?.mixcaseInstalled;
+  return useReceiptFontInfo()?.mixcaseInstalled;
 }
 
 /** Isolated ticking clock so live preview updates never re-render the entire Receipt Maker form. */
@@ -55,42 +60,102 @@ function LiveReceiptTimestampRow({ initialIso }: { initialIso: string }) {
   return <Row left={`DATE: ${receiptDate(iso)}`} right={`TIME: ${receiptTime(iso)}`} />;
 }
 
+const DEFAULT_LOGO_SIZE_PERCENT = 100;
+const MIN_LOGO_SIZE_PERCENT = 50;
+const MAX_LOGO_SIZE_PERCENT = 180;
+
+function resolveLogoSizePercent(value?: number | null): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_LOGO_SIZE_PERCENT;
+  }
+  return Math.min(
+    MAX_LOGO_SIZE_PERCENT,
+    Math.max(MIN_LOGO_SIZE_PERCENT, Math.round(value)),
+  );
+}
+
+const normalizeBrandLabel = (value: string) =>
+  value
+    .replace(/^[\s—–-]+|[\s—–-]+$/g, '')
+    .trim()
+    .toLowerCase();
+
 /**
  * The one BAR N BOX receipt, in HTML: the live preview and the printout.
  * Same lines, order, sizes and spacing as the server PDF, backend/src/receipts/receipt-pdf.ts:
  * change both together. Paper colour, ink and measures are in globals.css (.bnb-receipt).
  */
 export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: boolean }) {
-  const mixcase = useMixcase();
+  const fontInfo = useReceiptFontInfo();
+  const enableMixcase = Boolean(
+    fontInfo?.mixcaseInstalled && fontInfo?.mixcaseWebfontEnabled,
+  );
+  const [fontsReady, setFontsReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof document === 'undefined' || !document.fonts?.ready) {
+      return;
+    }
+    void document.fonts.ready.then(() => {
+      if (active) setFontsReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [enableMixcase]);
+
   const { issuer } = r;
   const widthMm = r.paperWidthMm === 80 || r.paperWidthMm === 100 || r.paperWidthMm === 120 ? r.paperWidthMm : 100;
-  const lines = (text: string | null) =>
+  const hasLogo = issuer.showLogo !== false && Boolean(issuer.logoUrl || issuer.logoSha256);
+  const logoScale = resolveLogoSizePercent(issuer.logoSizePercent) / 100;
+  const baseLogoMaxHeightMm = widthMm === 80 ? 18 : widthMm === 120 ? 24 : 21;
+  const logoStyle: React.CSSProperties = {
+    maxWidth: `${Math.min(100, 60 * logoScale)}%`,
+    maxHeight: `${(baseLogoMaxHeightMm * logoScale).toFixed(2)}mm`,
+  };
+  const trimmedHeading = issuer.receiptHeading?.trim() ?? '';
+  const trimmedBusiness = issuer.businessName.trim();
+  const headingMatchesBrand =
+    !trimmedHeading ||
+    normalizeBrandLabel(trimmedHeading) === normalizeBrandLabel(trimmedBusiness);
+  const lines = (text: string | null, rel?: number) =>
     (text ?? '')
       .split('\n')
       .filter((l) => l.trim())
       .map((l, i) => (
-        <p key={i} className="c">
+        <p key={i} className="c" style={rel ? { fontSize: `${rel}em` } : undefined}>
           {l}
         </p>
       ));
 
   return (
     <>
-      {mixcase !== undefined && (
-        <style href={`bnb-receipt-fonts-${mixcase}`} precedence="default">
-          {fontCss(mixcase)}
-        </style>
-      )}
-      <article className="bnb-receipt" data-width={widthMm}>
-        {issuer.showLogo !== false && (issuer.logoUrl || issuer.logoSha256) && (
-          <Logo sha256={issuer.logoSha256} src={issuer.logoUrl} className="logo" />
+      {/* Always register bundled SIL OFL Noto receipt fonts immediately so preview never waits on /fonts metadata. */}
+      <style href={`bnb-receipt-fonts-${enableMixcase}`} precedence="default">
+        {fontCss(enableMixcase)}
+      </style>
+      <article className="bnb-receipt" data-width={widthMm} data-fonts-ready={fontsReady ? 'true' : 'false'}>
+        {hasLogo && (
+          <Logo sha256={issuer.logoSha256} src={issuer.logoUrl} className="logo" style={logoStyle} />
         )}
         {issuer.headerImageUrl && <Logo src={issuer.headerImageUrl} className="logo" />}
-        <p className="c b" style={{ fontSize: '1.33em' }}>
-          — {issuer.receiptHeading?.trim() || issuer.businessName} —
-        </p>
-        {issuer.receiptHeading?.trim() && issuer.receiptHeading.trim() !== issuer.businessName && (
-          <p className="c">{issuer.businessName}</p>
+        {!hasLogo ? (
+          <>
+            <p className="c b" style={{ fontSize: '1.33em' }}>
+              — {trimmedHeading || trimmedBusiness} —
+            </p>
+            {trimmedHeading && !headingMatchesBrand && (
+              <p className="c">{trimmedBusiness}</p>
+            )}
+          </>
+        ) : (
+          trimmedHeading &&
+          !headingMatchesBrand && (
+            <p className="c b" style={{ fontSize: '1.33em' }}>
+              — {trimmedHeading} —
+            </p>
+          )
         )}
         {lines(issuer.address)}
         {(issuer.city || issuer.state || issuer.pinCode) && (
@@ -100,7 +165,7 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
         )}
         {lines(issuer.phone)}
         {issuer.email && <p className="c">{issuer.email}</p>}
-        {lines(issuer.headerText ?? null)}
+        {lines(issuer.headerText ?? null, 0.95)}
         {r.gstApplied && (
           <>
             <p className="c">
@@ -197,11 +262,19 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
           r.items.every((item) =>
             Boolean(item.ptSections && item.ptDurationMonths && item.ptRatePerSection),
           ) &&
+          !r.membershipStart &&
           !r.membershipEnd
         ) && (
-          <p className="c gap">
-            {issuer.validityLabel?.trim() || 'MEMBERSHIP VALID THRU'}: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}
-          </p>
+          <div className="gap keep">
+            {r.membershipStart && (
+              <p className="c">
+                MEMBERSHIP START: {receiptDay(r.membershipStart)}
+              </p>
+            )}
+            <p className="c">
+              {issuer.validityLabel?.trim() || 'MEMBERSHIP VALID THRU'}: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}
+            </p>
+          </div>
         )}
         <div className="gap">
           {r.reissuedFrom && (
@@ -210,7 +283,7 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
             </p>
           )}
           {r.notes && <p style={{ fontSize: '0.9em' }}>Note: {r.notes}</p>}
-          {lines(issuer.thankYouMessage ?? null)}
+          {lines(issuer.thankYouMessage ?? null, 0.95)}
           {lines(issuer.receiptFooter)}
           {issuer.receiptAssetUrl && <Logo src={issuer.receiptAssetUrl} className="logo gap" />}
         </div>

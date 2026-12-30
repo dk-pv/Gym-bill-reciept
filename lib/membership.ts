@@ -1,5 +1,39 @@
 import type { DurationUnit, MembershipPeriodStatus } from './api/types';
 
+const YMD_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isValidYmdDate(value: string): boolean {
+  if (!YMD_PATTERN.test(value)) return false;
+  const d = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+export function validateMembershipStartYmd(
+  value: string,
+  todayYmd: string,
+): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return 'Please select a Membership Start Date.';
+  if (!isValidYmdDate(trimmed)) return 'Enter a valid Membership Start Date.';
+  if (trimmed > todayYmd) return 'Membership Start Date cannot be in the future.';
+  return undefined;
+}
+
+export function resolveEffectiveMembershipAnchor(
+  todayYmd: string,
+  existingExpiryIsoDates: Array<string | null | undefined>,
+  selectedStartYmd: string,
+): { anchor: string; deferredByExistingSchedule: boolean } {
+  const sequentialAnchor = resolveScheduleAnchorYmd(todayYmd, existingExpiryIsoDates);
+  if (sequentialAnchor > todayYmd) {
+    return { anchor: sequentialAnchor, deferredByExistingSchedule: true };
+  }
+  if (!isValidYmdDate(selectedStartYmd) || selectedStartYmd > todayYmd) {
+    return { anchor: '', deferredByExistingSchedule: false };
+  }
+  return { anchor: selectedStartYmd, deferredByExistingSchedule: false };
+}
+
 export function todayIst(): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',

@@ -14,15 +14,23 @@
   --bnb-text-muted: #6e654e;
   --bnb-border: #ddd6c5;
 
+  /* Centralized platform font stack: switches to licensed 'BNB Mixcase' automatically
+     when the backend confirms installation AND webfont licence opt-in. */
+  --bnb-font-sans: var(--font-noto-sans), var(--font-noto-sans-malayalam), var(--font-noto-sans-tamil), Arial, Helvetica, sans-serif;
+
   --background: var(--bnb-bg);
   --foreground: var(--bnb-text);
+}
+
+html[data-bnb-mixcase='1'] {
+  --bnb-font-sans: 'BNB Mixcase', var(--font-noto-sans), var(--font-noto-sans-malayalam), var(--font-noto-sans-tamil), Arial, Helvetica, sans-serif;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--bnb-font-sans);
+  --font-mono: var(--bnb-font-sans);
   --color-ink: var(--bnb-charcoal);
   --color-gold: var(--bnb-gold);
   --color-cream: var(--bnb-cream);
@@ -42,11 +50,18 @@ html {
 body {
   background: var(--bnb-bg);
   color: var(--bnb-text);
-  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  font-family: var(--bnb-font-sans);
   overflow-x: clip;
 }
 
 @layer base {
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
   button,
   a,
   summary,
@@ -137,11 +152,18 @@ body {
   padding: 6.5mm;
   background: #d8ccb4;
   color: #1e1a15;
-  font-family: Mixcase, 'BNB Noto Sans', 'BNB Noto Sans Tamil', 'BNB Noto Sans Malayalam', sans-serif;
+  /* Never include unquoted OS-local 'Mixcase' here so preview always matches the server PDF's exact files. */
+  font-family: 'BNB Noto Sans', 'BNB Noto Sans Tamil', 'BNB Noto Sans Malayalam', var(--font-noto-sans), sans-serif;
   font-size: 9pt;
   font-weight: 400;
+  font-synthesis: none;
+  font-kerning: normal;
+  letter-spacing: 0;
   line-height: 1.58;
   overflow-wrap: anywhere;
+}
+html[data-bnb-mixcase='1'] .bnb-receipt {
+  font-family: 'BNB Mixcase', 'BNB Noto Sans', 'BNB Noto Sans Tamil', 'BNB Noto Sans Malayalam', var(--font-noto-sans), sans-serif;
 }
 .bnb-receipt[data-width='80'] {
   width: 80mm;

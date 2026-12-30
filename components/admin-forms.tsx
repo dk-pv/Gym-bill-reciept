@@ -5,6 +5,11 @@ import { api, assetUrl, errorMessage } from '@/lib/api/client';
 import type { AssetKind, CatalogueItem, GymSettings, GymSettingsInput } from '@/lib/api/types';
 import { displayCatalogueName, inr, isLegacyMembershipCatalogueItem, isTemporaryCatalogueItem } from '@/lib/format';
 import { validateDecimalInput } from '@/lib/numeric';
+import {
+  isReceiptDesignDirty,
+  type ReceiptDesignDraft,
+  toReceiptDesignDraft,
+} from '@/lib/receipt-design-draft';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 import { useConfirm } from './confirm-provider';
@@ -34,6 +39,7 @@ function settingsToInput(s: GymSettings): GymSettingsInput {
     validityLabel: s.validityLabel || 'MEMBERSHIP VALID THRU',
     thankYouMessage: s.thankYouMessage ?? '',
     showLogo: s.showLogo,
+    logoSizePercent: s.logoSizePercent ?? 100,
     gstEnabled: s.gstEnabled,
     gstin: s.gstin ?? '',
     gstLegalName: s.gstLegalName ?? '',
@@ -57,6 +63,7 @@ function buildSettingsPayload(f: GymSettingsInput): GymSettingsInput {
     validityLabel: opt(f.validityLabel ?? '') ?? 'MEMBERSHIP VALID THRU',
     thankYouMessage: opt(f.thankYouMessage ?? ''),
     showLogo: f.showLogo ?? true,
+    logoSizePercent: f.logoSizePercent ?? 100,
     gstEnabled: f.gstEnabled,
     gstin: opt(f.gstin ?? ''),
     gstLegalName: opt(f.gstLegalName ?? ''),
@@ -211,22 +218,35 @@ function BusinessDetailsFormInner({
   );
 }
 
+export type { ReceiptDesignDraft };
+
 export function ReceiptDesignForm({
   settings,
   onSaved,
+  onDraftChange,
 }: {
   settings: GymSettings;
   onSaved: (next: GymSettings) => void;
+  onDraftChange?: (draft: ReceiptDesignDraft | null) => void;
 }) {
-  return <ReceiptDesignFormInner key={settings.updatedAt} settings={settings} onSaved={onSaved} />;
+  return (
+    <ReceiptDesignFormInner
+      key={settings.updatedAt}
+      settings={settings}
+      onSaved={onSaved}
+      onDraftChange={onDraftChange}
+    />
+  );
 }
 
 function ReceiptDesignFormInner({
   settings,
   onSaved,
+  onDraftChange,
 }: {
   settings: GymSettings;
   onSaved: (next: GymSettings) => void;
+  onDraftChange?: (draft: ReceiptDesignDraft | null) => void;
 }) {
   const toast = useToast();
   const [form, setForm] = useState<GymSettingsInput>(() => settingsToInput(settings));
@@ -235,8 +255,26 @@ function ReceiptDesignFormInner({
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
 
+  const logoSize = form.logoSizePercent ?? 100;
+  const savedDraft = toReceiptDesignDraft(settings);
+  const currentDraft = toReceiptDesignDraft(form);
+  const isDirty = isReceiptDesignDirty(currentDraft, savedDraft);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
   const set = <K extends keyof GymSettingsInput>(k: K) => (v: GymSettingsInput[K]) => {
-    setForm((f) => ({ ...f, [k]: v }));
+    // Keep setForm pure: never invoke parent state callbacks inside a state updater function.
+    const next = { ...form, [k]: v };
+    const nextDraft = toReceiptDesignDraft(next);
+    setForm(next);
+    onDraftChange?.(isReceiptDesignDirty(nextDraft, savedDraft) ? nextDraft : null);
     setNotice(undefined);
     setError(undefined);
   };
@@ -250,6 +288,7 @@ function ReceiptDesignFormInner({
     setNotice(undefined);
     try {
       const updated = await api.updateSettings(buildSettingsPayload(form));
+      onDraftChange?.(null);
       onSaved(updated);
       setNotice('Receipt design saved.');
       toast.success('Receipt design saved.');
@@ -265,8 +304,48 @@ function ReceiptDesignFormInner({
 
   return (
     <div className="space-y-5">
-      <div className="border-b border-[#EEE9DC] pb-4">
+      <div className="space-y-4 border-b border-[#EEE9DC] pb-4">
         <AssetSlot kind="LOGO" label="Business logo" currentUrl={settings.logoUrl} onUpdated={onSaved} />
+
+        <div className="space-y-2 rounded-lg border border-[#EEE9DC] bg-[#F7F5EE]/60 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-sm font-medium text-[#302B27]" htmlFor="des-logo-size">
+              Business Logo Size
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-white px-2 py-0.5 text-xs font-semibold tabular-nums text-[#51463F] ring-1 ring-[#DDD6C5]">
+                {logoSize}%
+              </span>
+              <button
+                type="button"
+                className="btn min-h-8 px-2.5 py-1 text-xs"
+                disabled={busy || logoSize === 100}
+                onClick={() => set('logoSizePercent')(100)}
+              >
+                Reset to Default
+              </button>
+            </div>
+          </div>
+          <input
+            id="des-logo-size"
+            type="range"
+            min={50}
+            max={180}
+            step={5}
+            disabled={busy}
+            value={logoSize}
+            onChange={(e) => set('logoSizePercent')(Number(e.target.value))}
+            className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-[#DDD6C5] accent-[#51463F] disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <div className="flex justify-between text-[11px] tabular-nums text-[#6E654E]">
+            <span>50%</span>
+            <span>100% (Default)</span>
+            <span>180%</span>
+          </div>
+          <p className="text-xs text-[#6E654E]">
+            Applies to preview, print, and PDF. Preserves original aspect ratio and never exceeds receipt width.
+          </p>
+        </div>
       </div>
 
       <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={save}>
@@ -303,6 +382,7 @@ function ReceiptDesignFormInner({
             disabled={busy}
             onClick={() => {
               setForm(settingsToInput(settings));
+              onDraftChange?.(null);
               setError(undefined);
               setNotice(undefined);
             }}

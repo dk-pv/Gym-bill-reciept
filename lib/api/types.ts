@@ -172,6 +172,7 @@ export interface GymSettingsInput {
   validityLabel?: string;
   thankYouMessage?: string;
   showLogo?: boolean;
+  logoSizePercent?: number;
   gstEnabled: boolean;
   gstin?: string;
   gstLegalName?: string;
@@ -190,6 +191,7 @@ export type GymSettings = {
     : GymSettingsInput[K];
 } & {
   showLogo: boolean;
+  logoSizePercent?: number | null;
   paperWidthMm: PaperWidthMm;
   memberIdPrefix: string;
   memberIdSeparator: string;
@@ -469,6 +471,7 @@ export interface Issuer {
   validityLabel?: string | null;
   thankYouMessage?: string | null;
   showLogo?: boolean;
+  logoSizePercent?: number | null;
   logoSha256: string | null;
   logoAssetId?: string | null;
   logoUrl?: string | null;

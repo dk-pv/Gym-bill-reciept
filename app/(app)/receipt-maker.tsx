@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useAuth } from '@/components/auth-provider';
-import { BnbReceipt, LiveIstDateTime, useMixcase } from '@/components/bnb-receipt';
+import { BnbReceipt, LiveIstDateTime, useReceiptFontInfo } from '@/components/bnb-receipt';
 import { useConfirm } from '@/components/confirm-provider';
 import { Icon, type IconName } from '@/components/icon';
 import { MemberDetailsFields } from '@/components/member-selector';
@@ -70,7 +70,13 @@ import {
   receiptTime,
   upiIdProblem,
 } from '@/lib/format';
-import { previewSequentialSchedule, resolveScheduleAnchorYmd, todayIst } from '@/lib/membership';
+import {
+  isValidYmdDate,
+  previewSequentialSchedule,
+  resolveEffectiveMembershipAnchor,
+  todayIst,
+  validateMembershipStartYmd,
+} from '@/lib/membership';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 import { perfMark, perfMeasure } from '@/lib/perf';
@@ -100,6 +106,7 @@ interface Form {
   memberName: string;
   memberPhone: string;
   membershipPlanId: string;
+  membershipStartDate: string;
   lines: FormLine[];
   discount: string;
   paymentMethod: ActivePaymentMethod;
@@ -117,6 +124,7 @@ const EMPTY: Form = {
   memberName: '',
   memberPhone: '',
   membershipPlanId: '',
+  membershipStartDate: '',
   lines: [],
   discount: '',
   paymentMethod: 'CASH',
@@ -134,9 +142,20 @@ const isPersonalTraining = (name: string) => name.toLowerCase().includes('person
 
 function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
   const fixedPlanIds = new Set(plans.filter((p) => p.pricingType === 'FIXED').map((p) => p.id));
+  const fixedCatIds = new Set(plans.filter((p) => p.pricingType === 'FIXED').map((p) => p.catalogueItemId));
   const variableCatIds = new Set(plans.filter((p) => p.pricingType === 'VARIABLE').map((p) => p.catalogueItemId));
   const primaryPlanId =
     r.membershipPlanId && fixedPlanIds.has(r.membershipPlanId) ? r.membershipPlanId : '';
+  const hasFixedItem = r.items.some((i) => i.catalogueItemId && fixedCatIds.has(i.catalogueItemId));
+  const today = todayIst();
+  const rawStart = r.membershipStart?.slice(0, 10) ?? '';
+  const restoredStart = hasFixedItem
+    ? rawStart && isValidYmdDate(rawStart)
+      ? rawStart > today
+        ? today
+        : rawStart
+      : today
+    : '';
   const walkIn = r.memberName === 'Walk-in' || r.memberName === 'Walk-in Customer' || r.memberName === '-';
   return {
     ...EMPTY,
@@ -145,6 +164,7 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
     memberName: walkIn ? '' : r.memberName,
     memberPhone: r.memberPhone ?? '',
     membershipPlanId: primaryPlanId,
+    membershipStartDate: restoredStart,
     lines: r.items.map((i) => {
       const isPtLine =
         Boolean(i.ptSections) ||
@@ -215,6 +235,7 @@ const issuerOf = ({
   validityLabel,
   thankYouMessage,
   showLogo,
+  logoSizePercent,
   logoSha256,
   logoAssetId,
   logoUrl,
@@ -238,6 +259,7 @@ const issuerOf = ({
   validityLabel,
   thankYouMessage,
   showLogo,
+  logoSizePercent,
   logoSha256,
   logoAssetId,
   logoUrl,
@@ -424,7 +446,14 @@ function Editor({
   const formRef = useRef<HTMLFormElement>(null);
   const [draftIssuedAt] = useState(() => new Date().toISOString());
   const asideRef = useRef<HTMLElement>(null);
-  const mixcase = useMixcase();
+  const fontInfo = useReceiptFontInfo();
+  const fontLabel = !fontInfo
+    ? '…'
+    : fontInfo.mixcaseInstalled && fontInfo.mixcaseWebfontEnabled
+      ? 'Mixcase'
+      : fontInfo.mixcaseInstalled
+        ? 'Mixcase (PDF) · Noto Sans (Web)'
+        : 'Noto Sans';
 
   useEffect(() => {
     perfMark('receipt-maker-interactive');
@@ -594,43 +623,56 @@ function Editor({
     return { catalogueItemId: l.catalogueItemId, quantity: l.quantity };
   });
 
-  // Preview consecutive membership schedule from the member's latest active/upcoming expiry (or today IST).
+  // Preview consecutive membership schedule:
+  // - If member has an existing ACTIVE/UPCOMING plan ending after today (IST), sequential
+  //   scheduling always takes precedence to prevent overlapping periods.
+  // - Otherwise anchor at the user-selected Membership Start Date (defaulting to today IST).
   // Personal Training duration is informational only and never modifies membership validity.
   const today = todayIst();
-  const scheduleAnchor = resolveScheduleAnchorYmd(
-    today,
-    selectedMember
-      ? [
-          selectedMember.membershipExpiryDate,
-          ...(selectedMember.upcomingMemberships ?? []).map((u) => u.expiryDate),
-        ]
-      : [],
-  );
+  const hasFixedPlans = selectedFixedPlanLines.length > 0;
+  const { anchor: effectiveStartAnchor, deferredByExistingSchedule } =
+    resolveEffectiveMembershipAnchor(
+      today,
+      selectedMember
+        ? [
+            selectedMember.membershipExpiryDate,
+            ...(selectedMember.upcomingMemberships ?? []).map((u) => u.expiryDate),
+          ]
+        : [],
+      form.membershipStartDate,
+    );
+  const hasExistingSchedule = hasFixedPlans && deferredByExistingSchedule;
+  const membershipStartError =
+    hasFixedPlans && !hasExistingSchedule
+      ? validateMembershipStartYmd(form.membershipStartDate, today)
+      : undefined;
   const scheduledFixedRows: Array<{
     lineKey: string;
     start: string;
     end: string;
     status: MembershipPeriodStatus;
   }> = [];
-  let scheduleCursor = scheduleAnchor;
-  for (const { line, plan } of selectedFixedPlanLines) {
-    const qty = Math.max(1, line.quantity || 1);
-    const periods = previewSequentialSchedule(
-      scheduleCursor,
-      Array.from({ length: qty }, () => ({
-        durationValue: plan.durationValue,
-        durationUnit: plan.durationUnit,
-      })),
-      today,
-    );
-    if (periods.length) {
-      scheduleCursor = periods[periods.length - 1].end;
-      scheduledFixedRows.push({
-        lineKey: line.lineKey,
-        start: periods[0].start,
-        end: periods[periods.length - 1].end,
-        status: periods[0].status,
-      });
+  let scheduleCursor = effectiveStartAnchor;
+  if (scheduleCursor) {
+    for (const { line, plan } of selectedFixedPlanLines) {
+      const qty = Math.max(1, line.quantity || 1);
+      const periods = previewSequentialSchedule(
+        scheduleCursor,
+        Array.from({ length: qty }, () => ({
+          durationValue: plan.durationValue,
+          durationUnit: plan.durationUnit,
+        })),
+        today,
+      );
+      if (periods.length) {
+        scheduleCursor = periods[periods.length - 1].end;
+        scheduledFixedRows.push({
+          lineKey: line.lineKey,
+          start: periods[0].start,
+          end: periods[periods.length - 1].end,
+          status: periods[0].status,
+        });
+      }
     }
   }
   const scheduledByKey = new Map(scheduledFixedRows.map((row) => [row.lineKey, row]));
@@ -640,6 +682,16 @@ function Editor({
         end: scheduledFixedRows[scheduledFixedRows.length - 1].end,
       }
     : null;
+  const isBackdatedStart =
+    hasFixedPlans &&
+    !hasExistingSchedule &&
+    !membershipStartError &&
+    Boolean(form.membershipStartDate) &&
+    form.membershipStartDate < today;
+  const originalQueuedFutureStart =
+    original?.membershipStart && original.membershipStart.slice(0, 10) > today
+      ? original.membershipStart.slice(0, 10)
+      : undefined;
 
   const phoneError = validateInternationalPhone(form.memberPhone);
 
@@ -762,6 +814,7 @@ function Editor({
     setForm((f) => ({
       ...f,
       membershipPlanId: f.membershipPlanId || plan.id,
+      membershipStartDate: f.membershipStartDate || todayIst(),
       lines: [
         ...f.lines,
         {
@@ -786,6 +839,7 @@ function Editor({
         membershipPlanId: firstRemaining?.catalogueItemId
           ? (fixedPlanByCatId.get(firstRemaining.catalogueItemId)?.id ?? '')
           : '',
+        membershipStartDate: firstRemaining ? f.membershipStartDate : '',
         lines: nextLines,
       };
     });
@@ -906,6 +960,12 @@ function Editor({
       setError('Please add at least one plan or product to the receipt.');
       return;
     }
+    if (membershipStartError) {
+      setServicesOpen(true);
+      flushSync(() => setView('edit'));
+      setError(membershipStartError);
+      return;
+    }
     if (ptError) {
       setServicesOpen(true);
       flushSync(() => setView('edit'));
@@ -1000,6 +1060,13 @@ function Editor({
             memberCode: optional(form.memberCode),
             membershipType: optional(derivedMembershipType),
             memberPhone: optional(form.memberPhone),
+            ...(hasFixedPlans
+              ? {
+                  membershipStart: hasExistingSchedule
+                    ? today
+                    : form.membershipStartDate.trim(),
+                }
+              : {}),
           }),
       notes: original?.notes ?? undefined,
       ...quoteInput,
@@ -1191,6 +1258,21 @@ function Editor({
             {receiptDate(saved.issuedAt)}, {receiptTime(saved.issuedAt)} IST ·{' '}
             {saved.createdByName || 'Staff'}
           </p>
+          {(saved.membershipStart || saved.membershipEnd) && (
+            <p className="text-xs text-[#51463F]">
+              {saved.membershipStart && (
+                <>
+                  Membership Start: <strong className="text-[#302B27]">{receiptDay(saved.membershipStart)}</strong>
+                </>
+              )}
+              {saved.membershipStart && saved.membershipEnd && ' · '}
+              {saved.membershipEnd && (
+                <>
+                  Valid Thru: <strong className="text-[#302B27]">{receiptDay(saved.membershipEnd)}</strong>
+                </>
+              )}
+            </p>
+          )}
           {saved.items
             .filter((item) => item.ptSections && item.ptDurationMonths && item.ptRatePerSection)
             .map((item) => (
@@ -1252,15 +1334,17 @@ function Editor({
   const serviceCount =
     selectedFixedPlanLines.reduce((sum, { line }) => sum + Math.max(1, line.quantity || 1), 0) +
     (ptLine ? 1 : 0);
-  const servicesSummary = ptSessionError
-    ? ptSessionError
-    : ptStaffWarning
-      ? 'Select PT Staff'
-      : ptLine && selectedPtStaff
-        ? `${derivedMembershipType} (${selectedPtStaff.fullName})`
-        : derivedMembershipType
-          ? `${derivedMembershipType}`
-          : 'None selected';
+  const servicesSummary = membershipStartError
+    ? membershipStartError
+    : ptSessionError
+      ? ptSessionError
+      : ptStaffWarning
+        ? 'Select PT Staff'
+        : ptLine && selectedPtStaff
+          ? `${derivedMembershipType} (${selectedPtStaff.fullName})`
+          : derivedMembershipType
+            ? `${derivedMembershipType}`
+            : 'None selected';
 
   const productsSummary = shownProductLines.length
     ? `${shownProductLines.length} ${shownProductLines.length === 1 ? 'item' : 'items'}`
@@ -1329,6 +1413,7 @@ function Editor({
                         setForm((f) => ({
                           ...f,
                           membershipPlanId: '',
+                          membershipStartDate: '',
                           lines: f.lines.filter(
                             (l) => !l.catalogueItemId || !fixedPlanByCatId.has(l.catalogueItemId),
                           ),
@@ -1357,6 +1442,53 @@ function Editor({
 
               {selectedFixedPlanLines.length > 0 && (
                 <div className="space-y-2 sm:col-span-2">
+                  <div className="rounded-lg border border-[#DDD6C5] bg-white p-3">
+                    <label className="label" htmlFor="membershipStartDate">
+                      Membership Start Date *
+                    </label>
+                    <input
+                      id="membershipStartDate"
+                      type="date"
+                      className="input bg-white"
+                      required
+                      max={today}
+                      disabled={hasExistingSchedule}
+                      aria-invalid={!!membershipStartError}
+                      value={hasExistingSchedule ? today : form.membershipStartDate}
+                      onChange={(e) => {
+                        const membershipStartDate = e.target.value;
+                        setForm((f) => ({ ...f, membershipStartDate }));
+                        setError(undefined);
+                      }}
+                    />
+                    {membershipStartError && (
+                      <p className="mt-1 text-xs text-red-700" role="alert">
+                        {membershipStartError}
+                      </p>
+                    )}
+                    {hasExistingSchedule && (
+                      <p className="mt-1.5 text-xs text-[#51463F]" role="note">
+                        Existing active/upcoming membership runs through{' '}
+                        <strong className="text-[#302B27]">{receiptDay(effectiveStartAnchor)}</strong>.
+                        To prevent overlap, this plan is scheduled sequentially starting{' '}
+                        <strong className="text-[#302B27]">{receiptDay(effectiveStartAnchor)}</strong>.
+                      </p>
+                    )}
+                    {!hasExistingSchedule && originalQueuedFutureStart && (
+                      <p className="mt-1.5 text-xs text-[#51463F]" role="note">
+                        Original receipt was queued for{' '}
+                        <strong className="text-[#302B27]">{receiptDay(originalQueuedFutureStart)}</strong>.
+                        Any remaining active/upcoming plan takes precedence when saved.
+                      </p>
+                    )}
+                    {isBackdatedStart && (
+                      <p className="mt-1.5 text-xs text-[#6E654E]" role="note">
+                        {scheduledFixedRows[0]?.status === 'EXPIRED'
+                          ? 'Backdated period has already ended and will be recorded as EXPIRED. Receipt date remains today (IST).'
+                          : 'Backdated start date selected. Receipt date remains today (IST).'}
+                      </p>
+                    )}
+                  </div>
                   {selectedFixedPlanLines.map(({ line, plan }) => {
                     const sched = scheduledByKey.get(line.lineKey);
                     const qLine = fresh ? quotedLine(line.lineKey) : undefined;
@@ -1640,11 +1772,21 @@ function Editor({
               </div>
 
               {derivedValidity && (
-                <div className="locked flex flex-wrap items-center justify-between gap-2 text-xs sm:col-span-2">
-                  <span className="font-medium text-[#6E654E]">Calculated Validity</span>
-                  <span className="font-semibold text-[#302B27] tabular-nums">
-                    {receiptDay(derivedValidity.start)} – {receiptDay(derivedValidity.end)}
-                  </span>
+                <div className="locked space-y-1 text-xs sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-[#6E654E]">
+                      {hasExistingSchedule ? 'Actual Scheduled Start' : 'Membership Start Date'}
+                    </span>
+                    <span className="font-semibold text-[#302B27] tabular-nums">
+                      {receiptDay(derivedValidity.start)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-[#6E654E]">Calculated Validity</span>
+                    <span className="font-semibold text-[#302B27] tabular-nums">
+                      {receiptDay(derivedValidity.start)} – {receiptDay(derivedValidity.end)}
+                    </span>
+                  </div>
                 </div>
               )}
             </Panel>
@@ -2144,7 +2286,7 @@ function Editor({
             <dl className="contents">
               <Locked label="Template">BAR N BOX</Locked>
               <Locked label="Paper">{settings.paperWidthMm ?? 100} mm thermal</Locked>
-              <Locked label="Font">{mixcase ? 'Mixcase' : mixcase === false ? 'Noto Sans' : '…'}</Locked>
+              <Locked label="Font">{fontLabel}</Locked>
               <Locked label="Colours">
                 <span className="mr-1.5 inline-block size-3 rounded-sm border border-[#DDD6C5] bg-[#d8ccb4] align-middle" />
                 Beige paper, dark ink
@@ -2250,7 +2392,19 @@ function Editor({
                 }
               />
               {derivedMembershipType && <Pair k="Membership & Services" v={derivedMembershipType} />}
-              {!isPtOnly && derivedValidity && <Pair k="Valid Thru" v={receiptDay(derivedValidity.end)} />}
+              <Pair
+                k="Receipt Date"
+                v={original ? `${receiptDate(draftIssuedAt)} (IST · reissue)` : `${receiptDate(draftIssuedAt)} (IST)`}
+              />
+              {!isPtOnly && derivedValidity && (
+                <>
+                  <Pair
+                    k={hasExistingSchedule ? 'Scheduled Start Date' : 'Membership Start Date'}
+                    v={receiptDay(derivedValidity.start)}
+                  />
+                  <Pair k="Valid Thru" v={receiptDay(derivedValidity.end)} />
+                </>
+              )}
             </dl>
             <dl className="space-y-0.5 border-t border-[#DDD6C5] pt-2">
               {q.lines.map((l, idx) => {

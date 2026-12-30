@@ -142,7 +142,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     refreshAuth,
     signOut,
   } = useAuth();
-  const value = useHealth(!authError);
+  // Wait until auth resolves before probing /health so initial load never opens a
+  // second concurrent Neon TLS socket against /auth/me or /auth/refresh, skips /health
+  // during unauthenticated redirects, and stops retry timers cleanly on logout.
+  const value = useHealth(!authError && !authLoading && !!user);
   const { health } = value;
   const text = 'retryIn' in health ? TEXT[health.state] : undefined;
   const router = useRouter();

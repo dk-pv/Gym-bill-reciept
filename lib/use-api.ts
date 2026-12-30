@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage, isAbortError } from './api/client';
 
 /**
@@ -12,8 +12,17 @@ export function useApi<T>(load: (signal: AbortSignal) => Promise<T>, key: string
   const [version, setVersion] = useState(0);
   const [state, setState] = useState<{ for?: string; data?: T; error?: string }>({});
   const current = `${key}#${version}`;
+  const currentRef = useRef(current);
+  useEffect(() => {
+    currentRef.current = current;
+  }, [current]);
   // Stable, so effects can depend on it (a new function each render restarted their timers).
   const reload = useCallback(() => setVersion((v) => v + 1), []);
+  // Lets mutations that already return the updated resource apply it without a redundant GET.
+  const setData = useCallback(
+    (next: T) => setState({ for: currentRef.current, data: next }),
+    [],
+  );
 
   useEffect(() => {
     let live = true;
@@ -41,5 +50,6 @@ export function useApi<T>(load: (signal: AbortSignal) => Promise<T>, key: string
     error: state.for === current ? state.error : undefined,
     loading: state.for !== current,
     reload,
+    setData,
   };
 }
