@@ -5,6 +5,13 @@ import { API_URL, api } from '@/lib/api/client';
 import type { Receipt } from '@/lib/api/types';
 import { itemLabel, itemMoney, ptDetailLines, receiptDate, receiptDay, receiptMoney as money, receiptTime } from '@/lib/format';
 import { Logo } from '@/lib/logo';
+import {
+  RECEIPT_DESIGN_SPEC,
+  normalizeBrandLabel,
+  normalizeGstRateDisplay,
+  resolveLogoSizePercent,
+  resolvePaperWidthMm,
+} from '@/lib/receipt-design-spec';
 import { useApi } from '@/lib/use-api';
 
 const PAYMENT = { CASH: 'CASH', UPI: 'UPI', CARD: 'CARD', BANK_TRANSFER: 'BANK TRANSFER' } as const;
@@ -60,31 +67,6 @@ function LiveReceiptTimestampRow({ initialIso }: { initialIso: string }) {
   return <Row left={`DATE: ${receiptDate(iso)}`} right={`TIME: ${receiptTime(iso)}`} />;
 }
 
-const DEFAULT_LOGO_SIZE_PERCENT = 100;
-const MIN_LOGO_SIZE_PERCENT = 50;
-const MAX_LOGO_SIZE_PERCENT = 180;
-
-function resolveLogoSizePercent(value?: number | null): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return DEFAULT_LOGO_SIZE_PERCENT;
-  }
-  return Math.min(
-    MAX_LOGO_SIZE_PERCENT,
-    Math.max(MIN_LOGO_SIZE_PERCENT, Math.round(value)),
-  );
-}
-
-const normalizeBrandLabel = (value: string) =>
-  value
-    .replace(/^[\s—–-]+|[\s—–-]+$/g, '')
-    .trim()
-    .toLowerCase();
-
-/**
- * The one BAR N BOX receipt, in HTML: the live preview and the printout.
- * Same lines, order, sizes and spacing as the server PDF, backend/src/receipts/receipt-pdf.ts:
- * change both together. Paper colour, ink and measures are in globals.css (.bnb-receipt).
- */
 export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: boolean }) {
   const fontInfo = useReceiptFontInfo();
   const enableMixcase = Boolean(
@@ -106,13 +88,19 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
   }, [enableMixcase]);
 
   const { issuer } = r;
-  const widthMm = r.paperWidthMm === 80 || r.paperWidthMm === 100 || r.paperWidthMm === 120 ? r.paperWidthMm : 100;
+  const widthMm = resolvePaperWidthMm(r.paperWidthMm);
+  const paperSpec = RECEIPT_DESIGN_SPEC.papers[widthMm];
   const hasLogo = issuer.showLogo !== false && Boolean(issuer.logoUrl || issuer.logoSha256);
   const logoScale = resolveLogoSizePercent(issuer.logoSizePercent) / 100;
-  const baseLogoMaxHeightMm = widthMm === 80 ? 18 : widthMm === 120 ? 24 : 21;
   const logoStyle: React.CSSProperties = {
-    maxWidth: `${Math.min(100, 60 * logoScale)}%`,
-    maxHeight: `${(baseLogoMaxHeightMm * logoScale).toFixed(2)}mm`,
+    maxWidth: `${Math.min(100, RECEIPT_DESIGN_SPEC.logoMaxWidthRatio * 100 * logoScale)}%`,
+    maxHeight: `${(paperSpec.logoMaxHeightMm * logoScale).toFixed(2)}mm`,
+    marginBottom: `${RECEIPT_DESIGN_SPEC.logoBottomGapEm}em`,
+  };
+  const assetStyle: React.CSSProperties = {
+    maxWidth: `${RECEIPT_DESIGN_SPEC.logoMaxWidthRatio * 100}%`,
+    maxHeight: `${paperSpec.logoMaxHeightMm}mm`,
+    marginBottom: `${RECEIPT_DESIGN_SPEC.logoBottomGapEm}em`,
   };
   const trimmedHeading = issuer.receiptHeading?.trim() ?? '';
   const trimmedBusiness = issuer.businessName.trim();
@@ -139,10 +127,12 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
         {hasLogo && (
           <Logo sha256={issuer.logoSha256} src={issuer.logoUrl} className="logo" style={logoStyle} />
         )}
-        {issuer.headerImageUrl && <Logo src={issuer.headerImageUrl} className="logo" />}
+        {issuer.headerImageUrl && (
+          <Logo src={issuer.headerImageUrl} className="logo" style={assetStyle} />
+        )}
         {!hasLogo ? (
           <>
-            <p className="c b" style={{ fontSize: '1.33em' }}>
+            <p className="c b" style={{ fontSize: `${RECEIPT_DESIGN_SPEC.titleScale}em` }}>
               — {trimmedHeading || trimmedBusiness} —
             </p>
             {trimmedHeading && !headingMatchesBrand && (
@@ -152,7 +142,7 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
         ) : (
           trimmedHeading &&
           !headingMatchesBrand && (
-            <p className="c b" style={{ fontSize: '1.33em' }}>
+            <p className="c b" style={{ fontSize: `${RECEIPT_DESIGN_SPEC.titleScale}em` }}>
               — {trimmedHeading} —
             </p>
           )
@@ -165,16 +155,21 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
         )}
         {lines(issuer.phone)}
         {issuer.email && <p className="c">{issuer.email}</p>}
-        {lines(issuer.headerText ?? null, 0.95)}
+        {lines(issuer.headerText ?? null, RECEIPT_DESIGN_SPEC.messageScale)}
         {r.gstApplied && (
           <>
             <p className="c">
               {issuer.gstLegalName} | GSTIN {issuer.gstin}
             </p>
-            <p className="c" style={{ fontSize: '1.2em' }}>
+            <p className="c" style={{ fontSize: `${RECEIPT_DESIGN_SPEC.headingScale}em` }}>
               TAX INVOICE
             </p>
           </>
+        )}
+        {r.status === 'VOID' && (
+          <p className="c" style={{ fontSize: `${RECEIPT_DESIGN_SPEC.headingScale}em` }}>
+            {`*** VOID *** ${r.voidReason ?? ''}`.trim()}
+          </p>
         )}
         <Rule />
         {/* As on the reference receipt, the receipt number is not printed (see receipt-pdf.ts). */}
@@ -209,11 +204,15 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
               <Row left={itemLabel(item.name, item.quantity, item.unitPrice)} right={itemMoney(item.amount)} keep="right" />
               {ptLines &&
                 ptLines.map((line) => (
-                  <p key={line} style={{ fontSize: '0.9em' }}>
+                  <p key={line} style={{ fontSize: `${RECEIPT_DESIGN_SPEC.sublineScale}em` }}>
                     {line}
                   </p>
                 ))}
-              {r.gstApplied && <p style={{ fontSize: '0.9em' }}>GST {item.gstRate}%</p>}
+              {r.gstApplied && (
+                <p style={{ fontSize: `${RECEIPT_DESIGN_SPEC.sublineScale}em` }}>
+                  GST {normalizeGstRateDisplay(item.gstRate)}%
+                </p>
+              )}
             </div>
           );
         })}
@@ -272,20 +271,33 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
               </p>
             )}
             <p className="c">
-              {issuer.validityLabel?.trim() || 'MEMBERSHIP VALID THRU'}: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}
+              {issuer.validityLabel?.trim() || RECEIPT_DESIGN_SPEC.defaultValidityLabel}: {r.membershipEnd ? receiptDay(r.membershipEnd) : '-'}
             </p>
           </div>
         )}
-        <div className="gap">
+        <div className="gap" style={{ display: 'flow-root' }}>
           {r.reissuedFrom && (
-            <p className="c" style={{ fontSize: '0.9em' }}>
+            <p className="c" style={{ fontSize: `${RECEIPT_DESIGN_SPEC.sublineScale}em` }}>
               Replaces {r.reissuedFrom.receiptNumber}
             </p>
           )}
-          {r.notes && <p style={{ fontSize: '0.9em' }}>Note: {r.notes}</p>}
-          {lines(issuer.thankYouMessage ?? null, 0.95)}
+          {r.notes && (
+            <p style={{ fontSize: `${RECEIPT_DESIGN_SPEC.sublineScale}em` }}>
+              Note: {r.notes}
+            </p>
+          )}
+          {lines(issuer.thankYouMessage ?? null, RECEIPT_DESIGN_SPEC.messageScale)}
           {lines(issuer.receiptFooter)}
-          {issuer.receiptAssetUrl && <Logo src={issuer.receiptAssetUrl} className="logo gap" />}
+          {issuer.receiptAssetUrl && (
+            <Logo
+              src={issuer.receiptAssetUrl}
+              className="logo"
+              style={{
+                ...assetStyle,
+                marginTop: `${RECEIPT_DESIGN_SPEC.itemGapEm}em`,
+              }}
+            />
+          )}
         </div>
       </article>
     </>

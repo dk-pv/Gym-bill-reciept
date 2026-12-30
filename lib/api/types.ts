@@ -398,6 +398,8 @@ export interface ReceiptInput {
   membershipType?: string;
   membershipStart?: string;
   membershipEnd?: string;
+  /** Optional concurrency guard: start date the user saw and confirmed in preview. */
+  expectedMembershipStart?: string;
   items: ReceiptLineInput[];
   discount?: Money;
   paymentMethod: ActivePaymentMethod;

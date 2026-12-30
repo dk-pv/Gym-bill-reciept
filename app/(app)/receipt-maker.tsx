@@ -436,7 +436,12 @@ function Editor({
   const [selectedMember, setSelectedMember] = useState<BillingMember | null>(initialMember);
   const [form, setForm] = useState(initial);
   const [saved, setSaved] = useState<Receipt | null>(null);
-  const [confirm, setConfirm] = useState<{ quote: Quote; note?: string } | null>(null);
+  const [confirm, setConfirm] = useState<{
+    quote: Quote;
+    note?: string;
+    receiptDateYmd: string;
+    resolvedSchedule?: { start: string; end: string };
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [view, setView] = useState<'edit' | 'preview'>('edit');
@@ -1029,6 +1034,7 @@ function Editor({
       setConfirm({
         quote: q,
         note: changed ? `Prices updated. New total: ${inr(q.total)}.` : undefined,
+        receiptDateYmd: todayIst(),
       });
       if (changed) quote.reload();
     } catch (err) {
@@ -1065,6 +1071,8 @@ function Editor({
                   membershipStart: hasExistingSchedule
                     ? today
                     : form.membershipStartDate.trim(),
+                  expectedMembershipStart:
+                    confirm.resolvedSchedule?.start ?? derivedValidity?.start,
                 }
               : {}),
           }),
@@ -1096,11 +1104,26 @@ function Editor({
           : `Receipt saved (${receipt.receiptNumber}).`,
       );
     } catch (err) {
-      const changed = err instanceof ApiError && err.status === 409 ? (err.body.quote as Quote | undefined) : undefined;
-      if (changed) {
+      const conflictBody = err instanceof ApiError && err.status === 409 ? err.body : undefined;
+      const changed = conflictBody?.quote as Quote | undefined;
+      const scheduledStart =
+        typeof conflictBody?.scheduledStart === 'string' ? conflictBody.scheduledStart : undefined;
+      const scheduledEnd =
+        typeof conflictBody?.scheduledEnd === 'string' ? conflictBody.scheduledEnd : undefined;
+      if (scheduledStart && scheduledEnd) {
+        setConfirm({
+          quote: changed ?? confirm.quote,
+          note: errorMessage(err),
+          receiptDateYmd: todayIst(),
+          resolvedSchedule: { start: scheduledStart, end: scheduledEnd },
+        });
+        if (changed) quote.reload();
+      } else if (changed) {
         setConfirm({
           quote: changed,
           note: `Totals changed. New total: ${inr(changed.total)}.`,
+          receiptDateYmd: todayIst(),
+          resolvedSchedule: confirm.resolvedSchedule,
         });
         quote.reload();
         onPtStaffChanged();
@@ -1132,8 +1155,12 @@ function Editor({
     memberCode: isPtOnly && !form.memberId ? null : optional(form.memberCode) ?? null,
     memberPhone: optional(form.memberPhone) ?? null,
     membershipType: optional(derivedMembershipType) ?? null,
-    membershipStart: isPtOnly ? null : derivedValidity?.start ?? null,
-    membershipEnd: isPtOnly ? null : derivedValidity?.end ?? null,
+    membershipStart: isPtOnly
+      ? null
+      : (confirm?.resolvedSchedule?.start ?? derivedValidity?.start ?? null),
+    membershipEnd: isPtOnly
+      ? null
+      : (confirm?.resolvedSchedule?.end ?? derivedValidity?.end ?? null),
     subtotal: shown?.subtotal ?? '0',
     discount: shown?.discount ?? '0',
     taxableAmount: shown?.taxableAmount ?? '0',
@@ -1454,7 +1481,7 @@ function Editor({
                       max={today}
                       disabled={hasExistingSchedule}
                       aria-invalid={!!membershipStartError}
-                      value={hasExistingSchedule ? today : form.membershipStartDate}
+                      value={hasExistingSchedule ? effectiveStartAnchor : form.membershipStartDate}
                       onChange={(e) => {
                         const membershipStartDate = e.target.value;
                         setForm((f) => ({ ...f, membershipStartDate }));
@@ -2394,15 +2421,26 @@ function Editor({
               {derivedMembershipType && <Pair k="Membership & Services" v={derivedMembershipType} />}
               <Pair
                 k="Receipt Date"
-                v={original ? `${receiptDate(draftIssuedAt)} (IST · reissue)` : `${receiptDate(draftIssuedAt)} (IST)`}
+                v={
+                  original
+                    ? `${receiptDay(confirm.receiptDateYmd)} (IST · reissue)`
+                    : `${receiptDay(confirm.receiptDateYmd)} (IST)`
+                }
               />
-              {!isPtOnly && derivedValidity && (
+              {!isPtOnly && (confirm.resolvedSchedule ?? derivedValidity) && (
                 <>
                   <Pair
-                    k={hasExistingSchedule ? 'Scheduled Start Date' : 'Membership Start Date'}
-                    v={receiptDay(derivedValidity.start)}
+                    k={
+                      hasExistingSchedule || confirm.resolvedSchedule
+                        ? 'Scheduled Start Date'
+                        : 'Membership Start Date'
+                    }
+                    v={receiptDay((confirm.resolvedSchedule ?? derivedValidity)!.start)}
                   />
-                  <Pair k="Valid Thru" v={receiptDay(derivedValidity.end)} />
+                  <Pair
+                    k="Valid Thru"
+                    v={receiptDay((confirm.resolvedSchedule ?? derivedValidity)!.end)}
+                  />
                 </>
               )}
             </dl>
