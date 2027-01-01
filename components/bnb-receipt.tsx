@@ -198,6 +198,8 @@ export function BnbReceipt({ r, liveClock = false }: { r: Receipt; liveClock?: b
             item.ptRatePerSection,
             item.amount,
             item.ptStaffName,
+            item.ptStartDate,
+            item.ptEndDate,
           );
           return (
             <div key={item.id} className="item keep">

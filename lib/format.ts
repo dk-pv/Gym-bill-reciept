@@ -61,6 +61,8 @@ export const ptDetailLines = (
   ptRatePerSection?: string | null,
   amount?: string | null,
   ptStaffName?: string | null,
+  ptStartDate?: string | null,
+  ptEndDate?: string | null,
 ): string[] | null => {
   if (!ptSections || !ptDurationMonths || !ptRatePerSection) return null;
   const lines: string[] = [];
@@ -70,8 +72,14 @@ export const ptDetailLines = (
   lines.push(
     `Sessions: ${ptSections}`,
     `Duration: ${ptDurationMonths} ${ptDurationMonths === 1 ? 'Month' : 'Months'}`,
-    `Rate per Session: ${ptMoney(ptRatePerSection)}`,
   );
+  if (ptStartDate) {
+    lines.push(`PT Start Date: ${receiptDay(ptStartDate)}`);
+  }
+  if (ptEndDate) {
+    lines.push(`PT Valid Until: ${receiptDay(ptEndDate)}`);
+  }
+  lines.push(`Rate per Session: ${ptMoney(ptRatePerSection)}`);
   if (amount !== undefined && amount !== null) {
     lines.push(`Total: ${ptMoney(amount)}`);
   }
@@ -84,6 +92,8 @@ export const ptBreakdownLabel = (
   ptDurationMonths?: number | null,
   ptRatePerSection?: string | null,
   ptStaffName?: string | null,
+  ptStartDate?: string | null,
+  ptEndDate?: string | null,
 ): string | null => {
   const lines = ptDetailLines(
     ptSections,
@@ -91,6 +101,8 @@ export const ptBreakdownLabel = (
     ptRatePerSection,
     undefined,
     ptStaffName,
+    ptStartDate,
+    ptEndDate,
   );
   return lines ? lines.join(' · ') : null;
 };

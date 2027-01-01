@@ -385,8 +385,10 @@ export interface ReceiptLineInput {
   ptStaffId?: string;
   /** Required when itemType is PERSONAL_TRAINING (1-100 sessions). */
   ptSections?: number;
-  /** Required when itemType is PERSONAL_TRAINING (1-12 months, informational only). */
+  /** Required when itemType is PERSONAL_TRAINING (1-12 months). */
   ptDurationMonths?: number;
+  /** India calendar date (YYYY-MM-DD) for Personal Training start; defaults to today (IST) on server if omitted. */
+  ptStartDate?: string;
 }
 
 export interface ReceiptInput {
@@ -433,6 +435,8 @@ interface LineValues {
   ptSections?: number | null;
   ptDurationMonths?: number | null;
   ptRatePerSection?: Money | null;
+  ptStartDate?: string | null;
+  ptEndDate?: string | null;
   ptStaffId?: string | null;
   ptStaffName?: string | null;
   amount: Money;

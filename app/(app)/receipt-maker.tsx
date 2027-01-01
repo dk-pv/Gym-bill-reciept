@@ -77,6 +77,8 @@ import {
   todayIst,
   validateMembershipStartYmd,
 } from '@/lib/membership';
+import { computePtValidUntil, validatePtStartYmd } from '@/lib/pt-dates';
+import { ptStaffReissueBlockReason, resolvePtStaffScope } from '@/lib/pt-staff';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 import { perfMark, perfMeasure } from '@/lib/perf';
@@ -98,6 +100,7 @@ interface FormLine {
   ptSections?: number;
   ptSectionsText?: string;
   ptDurationMonths?: number;
+  ptStartDate?: string;
 }
 
 interface Form {
@@ -172,6 +175,13 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
         (!i.catalogueItemId && i.name.trim().toLowerCase() === 'personal training');
       if (isPtLine) {
         const sessions = i.ptSections ?? 1;
+        const rawPtStart = i.ptStartDate?.slice(0, 10) ?? '';
+        const restoredPtStart =
+          rawPtStart && isValidYmdDate(rawPtStart)
+            ? rawPtStart > today
+              ? today
+              : rawPtStart
+            : today;
         return {
           lineKey: PT_LINE_KEY,
           itemType: 'PERSONAL_TRAINING' as const,
@@ -181,6 +191,7 @@ function fromReceipt(r: Receipt, plans: MembershipPlan[]): Form {
           ptSections: sessions,
           ptSectionsText: String(sessions),
           ptDurationMonths: i.ptDurationMonths ?? 1,
+          ptStartDate: restoredPtStart,
         };
       }
       if (!i.catalogueItemId) {
@@ -308,7 +319,7 @@ export default function ReceiptMaker() {
   );
   const ptStaff = useApi(
     (signal) => (user ? api.listBillingPtStaff({ signal }) : Promise.resolve(null)),
-    user ? 'billing-pt-staff' : '',
+    user ? `billing-pt-staff:${user.id}` : '',
   );
   const original = useApi<Receipt | null>(
     (signal) => (user && reissueId ? api.getReceipt(reissueId, { signal }) : Promise.resolve(null)),
@@ -404,7 +415,7 @@ function Editor({
   onPtStaffChanged: () => void;
   onReset: () => void;
 }) {
-  const { admin } = useAuth();
+  const { user, admin } = useAuth();
   const toast = useToast();
   const askConfirm = useConfirm();
   const [manageProducts, setManageProducts] = useState(false);
@@ -424,8 +435,10 @@ function Editor({
   const standaloneProducts = catalogue.filter(
     (i) => !i.membershipPlan && !isLegacyMembershipCatalogueItem(i.name),
   );
-  const ptStaffById = new Map(ptStaff.map((s) => [s.id, s]));
-  const ptAvailable = ptStaff.length > 0;
+  const { selfPtStaff, visiblePtStaff, isLockedToSelf, defaultPtStaffId } =
+    resolvePtStaffScope(user, ptStaff);
+  const ptStaffById = new Map(visiblePtStaff.map((s) => [s.id, s]));
+  const ptAvailable = visiblePtStaff.length > 0;
 
   const initial = original
     ? fromReceipt(original, plans)
@@ -447,6 +460,7 @@ function Editor({
   const [view, setView] = useState<'edit' | 'preview'>('edit');
   const attempt = useRef<{ payload: string; key: string } | null>(null);
   const submittingRef = useRef(false);
+  const refreshed403KeyRef = useRef<string>('');
   const dialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [draftIssuedAt] = useState(() => new Date().toISOString());
@@ -500,15 +514,30 @@ function Editor({
         Boolean(i.ptSections) ||
         (!i.catalogueItemId && i.name.trim().toLowerCase() === 'personal training'),
     ) ?? null;
+  const originalPtReissueBlock = ptStaffReissueBlockReason({
+    selfPtStaff,
+    isReissue: Boolean(original),
+    originalPtStaffId: originalPtLine ? (originalPtLine.ptStaffId ?? null) : undefined,
+    originalPtStaffName: originalPtLine?.ptStaffName ?? null,
+  });
+  const ptLineBlockReason = ptStaffReissueBlockReason({
+    selfPtStaff,
+    isReissue: Boolean(original),
+    originalPtStaffId: originalPtLine ? (originalPtLine.ptStaffId ?? null) : undefined,
+    originalPtStaffName: originalPtLine?.ptStaffName ?? null,
+    currentPtStaffId: ptLine?.ptStaffId ?? null,
+  });
   const ptStaffWarning =
     ptLine && !selectedPtStaff
-      ? ptLine.ptStaffId
-        ? ptLine.originalPtStaffName
-          ? `Previously assigned PT Staff (${ptLine.originalPtStaffName}) is no longer available for PT. Please select an active PT staff member.`
-          : 'Selected PT staff member is no longer available for PT. Please select an active PT staff member.'
-        : original && originalPtLine && !originalPtLine.ptStaffId
-          ? 'This legacy PT receipt has no PT staff assigned. Please select an active PT staff member to reissue.'
-          : undefined
+      ? ptLineBlockReason
+        ? ptLineBlockReason
+        : ptLine.ptStaffId
+          ? ptLine.originalPtStaffName
+            ? `Previously assigned PT Staff (${ptLine.originalPtStaffName}) is no longer available for PT. Please select an active PT staff member.`
+            : 'Selected PT staff member is no longer available for PT. Please select an active PT staff member.'
+          : original && originalPtLine && !originalPtLine.ptStaffId
+            ? 'This legacy PT receipt has no PT staff assigned. Please select an active PT staff member to reissue.'
+            : undefined
       : undefined;
   const ptRateChangedNotice =
     original &&
@@ -548,9 +577,11 @@ function Editor({
     .slice(0, 60);
   const derivedMembershipPlanId = selectedFixedPlanLines[0]?.plan.id ?? '';
 
-  // Validate selected PT staff, sessions (1-100), and informational duration (1-12 months) for Personal Training.
+  // Validate selected PT staff, sessions (1-100), duration (1-12 months), and PT start date for Personal Training.
+  const today = todayIst();
   let ptError: string | undefined;
   let ptSessionError: string | undefined;
+  let ptDateError: string | undefined;
   const quantityErrorsByKey = new Map<string, string>();
   const customErrorsByKey = new Map<string, { name?: string; amount?: string }>();
   for (const l of form.lines) {
@@ -574,6 +605,12 @@ function Editor({
         } else if (!l.ptDurationMonths || l.ptDurationMonths < 1 || l.ptDurationMonths > 12) {
           ptSessionError = 'Select duration (1–12 months).';
           ptError = ptSessionError;
+        } else {
+          const dateErr = validatePtStartYmd(l.ptStartDate, today);
+          if (dateErr) {
+            ptDateError = dateErr;
+            ptError = dateErr;
+          }
         }
       }
       continue;
@@ -616,6 +653,7 @@ function Editor({
         ...(l.ptStaffId ? { ptStaffId: l.ptStaffId } : {}),
         ptSections: l.ptSections ?? 1,
         ptDurationMonths: l.ptDurationMonths ?? 1,
+        ptStartDate: (l.ptStartDate ?? '').trim() || today,
       };
     }
     if (!l.catalogueItemId) {
@@ -633,7 +671,6 @@ function Editor({
   //   scheduling always takes precedence to prevent overlapping periods.
   // - Otherwise anchor at the user-selected Membership Start Date (defaulting to today IST).
   // Personal Training duration is informational only and never modifies membership validity.
-  const today = todayIst();
   const hasFixedPlans = selectedFixedPlanLines.length > 0;
   const { anchor: effectiveStartAnchor, deferredByExistingSchedule } =
     resolveEffectiveMembershipAnchor(
@@ -711,7 +748,20 @@ function Editor({
       : '';
   const debounced = useDebounced(quoteKey, 200);
   const quote = useApi(
-    (signal) => (debounced ? api.quote(JSON.parse(debounced), { signal }) : Promise.resolve(null)),
+    (signal) =>
+      debounced
+        ? api.quote(JSON.parse(debounced), { signal }).catch((err: unknown) => {
+            if (
+              err instanceof ApiError &&
+              err.status === 403 &&
+              refreshed403KeyRef.current !== debounced
+            ) {
+              refreshed403KeyRef.current = debounced;
+              onPtStaffChanged();
+            }
+            throw err;
+          })
+        : Promise.resolve(null),
     debounced,
   );
   const shown = quote.data ?? null;
@@ -869,10 +919,11 @@ function Editor({
             lineKey: PT_LINE_KEY,
             itemType: 'PERSONAL_TRAINING',
             quantity: 1,
-            ptStaffId: '',
+            ptStaffId: defaultPtStaffId,
             ptSections: 1,
             ptSectionsText: '1',
             ptDurationMonths: 1,
+            ptStartDate: todayIst(),
           },
         ],
       };
@@ -952,6 +1003,11 @@ function Editor({
     if (original && form.reason.trim().length < 3) {
       flushSync(() => setView('edit'));
       setError('Enter a correction reason (at least 3 characters).');
+      return;
+    }
+    if (originalPtReissueBlock) {
+      flushSync(() => setView('edit'));
+      setError(originalPtReissueBlock);
       return;
     }
     if (!form.memberId && !isPtOnly) {
@@ -1038,6 +1094,9 @@ function Editor({
       });
       if (changed) quote.reload();
     } catch (err) {
+      if (err instanceof ApiError && (err.status === 400 || err.status === 403)) {
+        onPtStaffChanged();
+      }
       setError(errorMessage(err));
     } finally {
       submittingRef.current = false;
@@ -1128,7 +1187,7 @@ function Editor({
         quote.reload();
         onPtStaffChanged();
       } else {
-        if (err instanceof ApiError && err.status === 400) {
+        if (err instanceof ApiError && (err.status === 400 || err.status === 403)) {
           onPtStaffChanged();
         }
         const msg = errorMessage(err);
@@ -1314,6 +1373,8 @@ function Editor({
                   Duration: {item.ptDurationMonths}{' '}
                   {item.ptDurationMonths === 1 ? 'Month' : 'Months'}
                 </p>
+                {item.ptStartDate && <p>PT Start Date: {receiptDay(item.ptStartDate)}</p>}
+                {item.ptEndDate && <p>PT Valid Until: {receiptDay(item.ptEndDate)}</p>}
                 <p>Rate per Session: {ptMoney(item.ptRatePerSection!)}</p>
                 <p className="font-semibold">Total: {ptMoney(item.amount)}</p>
               </div>
@@ -1361,17 +1422,24 @@ function Editor({
   const serviceCount =
     selectedFixedPlanLines.reduce((sum, { line }) => sum + Math.max(1, line.quantity || 1), 0) +
     (ptLine ? 1 : 0);
+  const ptComputedValidUntil =
+    ptLine && !ptDateError && ptLine.ptStartDate && ptLine.ptDurationMonths
+      ? (fresh && quotedLine(PT_LINE_KEY)?.ptEndDate) ||
+        computePtValidUntil(ptLine.ptStartDate, ptLine.ptDurationMonths)
+      : '';
   const servicesSummary = membershipStartError
     ? membershipStartError
     : ptSessionError
       ? ptSessionError
-      : ptStaffWarning
-        ? 'Select PT Staff'
-        : ptLine && selectedPtStaff
-          ? `${derivedMembershipType} (${selectedPtStaff.fullName})`
-          : derivedMembershipType
-            ? `${derivedMembershipType}`
-            : 'None selected';
+      : ptDateError
+        ? ptDateError
+        : ptStaffWarning
+          ? 'Select PT Staff'
+          : ptLine && selectedPtStaff
+            ? `${derivedMembershipType} (${selectedPtStaff.fullName})`
+            : derivedMembershipType
+              ? `${derivedMembershipType}`
+              : 'None selected';
 
   const productsSummary = shownProductLines.length
     ? `${shownProductLines.length} ${shownProductLines.length === 1 ? 'item' : 'items'}`
@@ -1384,6 +1452,11 @@ function Editor({
           {original && !saved && (
             <div className="notice space-y-2">
               <p>Correcting <strong>{original.receiptNumber}</strong>.</p>
+              {originalPtReissueBlock && !ptLine && (
+                <p className="alert text-xs" role="alert">
+                  {originalPtReissueBlock}
+                </p>
+              )}
               <label className="label" htmlFor="reason">Correction Reason *</label>
               <input id="reason" className="input" required minLength={3} maxLength={300} value={form.reason} onChange={set('reason')} />
             </div>
@@ -1638,29 +1711,57 @@ function Editor({
                             <label className="label" htmlFor="pt-staff">
                               PT Staff *
                             </label>
-                            <select
-                              id="pt-staff"
-                              className="input bg-white"
-                              value={selectedPtStaff?.id ?? ''}
-                              onChange={(e) => {
-                                const ptStaffId = e.target.value;
-                                setLines((ls) =>
-                                  ls.map((l) =>
-                                    l.itemType === 'PERSONAL_TRAINING'
-                                      ? { ...l, quantity: 1, ptStaffId }
-                                      : l,
-                                  ),
-                                );
-                                setError(undefined);
-                              }}
-                            >
-                              <option value="">Select PT Staff</option>
-                              {ptStaff.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                  {s.fullName} – {ptMoney(s.ptRatePerSession)}/session
-                                </option>
-                              ))}
-                            </select>
+                            {isLockedToSelf && !selectedPtStaff ? (
+                              <div
+                                id="pt-staff"
+                                className="locked flex items-center gap-1.5 text-sm text-[#51463F]"
+                                aria-disabled="true"
+                              >
+                                <Icon name="lock" className="size-3.5 shrink-0 text-[#887E63]" />
+                                <span>
+                                  {originalPtReissueBlock
+                                    ? originalPtLine?.ptStaffId === null
+                                      ? 'Legacy PT receipt — Admin reissue required'
+                                      : 'Assigned to another PT Staff — Admin reissue required'
+                                    : 'Turn Personal Training off and back on to use your profile'}
+                                </span>
+                              </div>
+                            ) : (
+                              <>
+                                <select
+                                  id="pt-staff"
+                                  className="input bg-white disabled:cursor-not-allowed disabled:bg-[#F1F0E9]/80 disabled:text-[#302B27]"
+                                  value={isLockedToSelf ? selfPtStaff!.id : (selectedPtStaff?.id ?? '')}
+                                  disabled={isLockedToSelf}
+                                  aria-readonly={isLockedToSelf || undefined}
+                                  onChange={(e) => {
+                                    if (isLockedToSelf) return;
+                                    const ptStaffId = e.target.value;
+                                    setLines((ls) =>
+                                      ls.map((l) =>
+                                        l.itemType === 'PERSONAL_TRAINING'
+                                          ? { ...l, quantity: 1, ptStaffId }
+                                          : l,
+                                      ),
+                                    );
+                                    setError(undefined);
+                                  }}
+                                >
+                                  {!isLockedToSelf && <option value="">Select PT Staff</option>}
+                                  {visiblePtStaff.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.fullName} – {ptMoney(s.ptRatePerSession)}/session
+                                    </option>
+                                  ))}
+                                </select>
+                                {isLockedToSelf && (
+                                  <p className="mt-1 flex items-center gap-1 text-xs text-[#6E654E]">
+                                    <Icon name="lock" className="size-3 shrink-0 text-[#887E63]" />
+                                    <span>Locked to your logged-in PT Staff account.</span>
+                                  </p>
+                                )}
+                              </>
+                            )}
                           </div>
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div>
@@ -1737,6 +1838,46 @@ function Editor({
                                   </option>
                                 ))}
                               </select>
+                            </div>
+                            <div>
+                              <label className="label" htmlFor="pt-start-date">
+                                PT Start Date *
+                              </label>
+                              <input
+                                id="pt-start-date"
+                                type="date"
+                                className="input bg-white"
+                                required
+                                max={today}
+                                aria-invalid={!!ptDateError}
+                                value={ptLine.ptStartDate ?? ''}
+                                onChange={(e) => {
+                                  const ptStartDate = e.target.value;
+                                  setLines((ls) =>
+                                    ls.map((l) =>
+                                      l.itemType === 'PERSONAL_TRAINING'
+                                        ? { ...l, quantity: 1, ptStartDate }
+                                        : l,
+                                    ),
+                                  );
+                                  setError(undefined);
+                                }}
+                              />
+                              {ptDateError && (
+                                <p className="mt-1 text-xs text-red-700" role="alert">
+                                  {ptDateError}
+                                </p>
+                              )}
+                            </div>
+                            <div>
+                              <span className="label">PT Valid Until</span>
+                              <output
+                                htmlFor="pt-start-date pt-months"
+                                className="locked flex items-center gap-1 font-medium tabular-nums"
+                              >
+                                <Icon name="lock" className="size-3 shrink-0 text-[#887E63]" />
+                                <span>{ptComputedValidUntil ? receiptDay(ptComputedValidUntil) : '-'}</span>
+                              </output>
                             </div>
                             <div>
                               <span className="label">Price per Session</span>
@@ -2457,6 +2598,8 @@ function Editor({
                   l.ptDurationMonths,
                   l.ptRatePerSection,
                   l.ptStaffName,
+                  l.ptStartDate,
+                  l.ptEndDate,
                 );
                 return (
                   <Pair

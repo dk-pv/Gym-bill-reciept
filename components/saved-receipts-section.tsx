@@ -15,7 +15,7 @@ import {
 import { useToast } from '@/components/toast-provider';
 import { api, errorMessage } from '@/lib/api/client';
 import type { PaymentMethod, ReceiptSummary } from '@/lib/api/types';
-import { inr, ptMoney, receiptDate, receiptTime } from '@/lib/format';
+import { inr, ptMoney, receiptDate, receiptDay, receiptTime } from '@/lib/format';
 import { useApi } from '@/lib/use-api';
 import { useDebounced } from '@/lib/use-debounced';
 
@@ -541,6 +541,18 @@ function SavedReceiptDetail({ id, onDeleted }: { id: string; onDeleted: () => vo
                     {item.ptDurationMonths} {item.ptDurationMonths === 1 ? 'Month' : 'Months'}
                   </dd>
                 </div>
+                {item.ptStartDate && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[#6E654E]">PT Start Date</dt>
+                    <dd className="font-medium tabular-nums">{receiptDay(item.ptStartDate)}</dd>
+                  </div>
+                )}
+                {item.ptEndDate && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[#6E654E]">PT Valid Until</dt>
+                    <dd className="font-medium tabular-nums">{receiptDay(item.ptEndDate)}</dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <dt className="text-[#6E654E]">Rate per Session</dt>
                   <dd className="font-medium tabular-nums">{ptMoney(item.ptRatePerSection!)}</dd>
